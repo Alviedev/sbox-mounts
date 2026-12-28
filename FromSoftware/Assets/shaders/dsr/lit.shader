@@ -79,6 +79,8 @@ public struct DsrLit : ISurface
 
 	[Attribute( "DsrMeter" )] float Meter = 0;                         // whether to show how much light there is, for the exposure
 
+	[Attribute( "DsrWallLight" )] float WallLight = 0;                 // the baked light of the walls and ground in view, on average
+
 	// For each object, from SurfaceLight
 	[Attribute( "DsrShadowStrength" )] float ShadowStrength = 1;
 	[Attribute( "DsrUnbaked" )] float Unbaked = 1;                     // how much brighter objects are that have no baked light
@@ -351,7 +353,7 @@ public struct DsrLit : ISurface
 		WithDecals( i, o );
 		o.Albedo *= material.a;
 		o.AmbientOcclusion = material.a;
-		o.Emission = lerp( GroundAmbient, SkyAmbient, o.Normal.z * 0.5 + 0.5 ) * o.Albedo * ( 1 - o.Metalness ) * ( HasBaked == 0 ? LightHere() : 1 )
+		o.Emission = lerp( GroundAmbient, SkyAmbient, o.Normal.z * 0.5 + 0.5 ) * o.Albedo * ( 1 - o.Metalness ) * ( HasBaked == 0 ? max( 1, LightHere() ) : 1 )
 			+ Environment( WithReflectance( o, i ), i ) * o.AmbientOcclusion * BakedLight( i );
 	}
 
@@ -381,7 +383,8 @@ public struct DsrLit : ISurface
 
 	float3 BakedLight( SurfaceInput<Varyings> i, float shadow = 1 )
 	{
-		if ( HasBaked == 0 ) return shadow * LightHere();
+		// Never darker than the walls next to it
+		if ( HasBaked == 0 ) return shadow * max( LightHere(), min( Unbaked, WallLight ) );
 		// The baked light has shadows of its own, which should not be darkened a second time
 		float3 baked = pow( saturate( i.Sample( Baked, i.Varyings.BakedUv.xy ).rgb ), 2.2 );
 		return baked * BakedStrength * lerp( 1, shadow, lerp( ShadowOnDark, 1, saturate( Luminance( baked ) * 2 ) ) );
@@ -473,7 +476,11 @@ public struct DsrLit : ISurface
 		{
 			// See MapLighting.Measure. What is added to the view would count too much
 			if ( AdditiveBlend ) return 0;
-			return float4( SrgbGammaToLinear( saturate( ( log2( max( Luminance( color ), 1e-6 ) ) + 12 ) / 16 ) ).xxx, shaded.a );
+			float bright = saturate( ( log2( max( Luminance( color ), 1e-6 ) ) + 12 ) / 16 );
+
+			// Red is the baked light. Nothing stands for a surface that has none
+			float baked = HasBaked == 0 || FullBright > 0 ? 0 : clamp( sqrt( Luminance( BakedLight( i ) ) / BakedStrength ), 0.01, 1 );
+			return float4( SrgbGammaToLinear( float3( baked, bright, bright ) ), shaded.a );
 		}
 
 		color *= Tone.x;

@@ -35,6 +35,12 @@ public sealed class MapLighting : Component, Component.ExecuteInEditor
 	const int MeterWidth = 48, MeterHeight = 27;
 	const float MeterInterval = 0.25f;
 
+	/// <summary>How much stronger the shader makes baked light.</summary>
+	const float BakedStrength = 1.7f;
+
+	/// <summary>How much of the picture has to be walls and ground to tell their light. With less it stays as it was.</summary>
+	const float FewestWalls = 0.05f;
+
 	[Property, Hide] public List<Capture> Captures { get; set; } = [];
 	[Property, Hide] public AreaLight Area { get; set; }
 
@@ -50,6 +56,9 @@ public sealed class MapLighting : Component, Component.ExecuteInEditor
 	Capture? from, to;
 	Texture[] fromCubes = [], toCubes = [];
 	float blend, adapted, measured;
+
+	/// <summary>The baked light of the walls and ground in view, now and as last measured.</summary>
+	float wallLight, measuredWallLight;
 	AreaLight view;
 	Texture meter;
 	TimeUntil nextMeter;
@@ -60,6 +69,7 @@ public sealed class MapLighting : Component, Component.ExecuteInEditor
 		blend = 1;
 		view = Area;
 		adapted = measured = MathF.Sqrt( Area.Darkest * Area.Brightest );
+		wallLight = measuredWallLight = 0;
 	}
 
 	protected override void OnDisabled()
@@ -106,7 +116,9 @@ public sealed class MapLighting : Component, Component.ExecuteInEditor
 		}
 
 		if ( ground.IsValid() && ground.Area.Key > 0 ) view = view.Towards( ground.Area, (Time.Delta * 2).Clamp( 0, 1 ) );
-		adapted = adapted.LerpTo( measured, 1 - MathF.Exp( -Time.Delta * MathF.Max( 1, view.AdaptSpeed ) ) );
+		var step = 1 - MathF.Exp( -Time.Delta * MathF.Max( 1, view.AdaptSpeed ) );
+		adapted = adapted.LerpTo( measured, step );
+		wallLight = wallLight.LerpTo( measuredWallLight, step );
 		CurrentExposure = view.ExposureFor( adapted ) * Exposure;
 	}
 
@@ -122,9 +134,18 @@ public sealed class MapLighting : Component, Component.ExecuteInEditor
 		meter.GetPixelsAsync( pixels =>
 		{
 			// The average of the logarithm, so that small bright things do not count for much
-			var total = 0f;
-			foreach ( var pixel in pixels ) total += pixel.g / 255f * 16 - 12;
+			float total = 0, baked = 0;
+			var walls = 0;
+			foreach ( var pixel in pixels )
+			{
+				total += pixel.g / 255f * 16 - 12;
+				if ( pixel.r == 0 ) continue;
+				baked += pixel.r / 255f;
+				walls++;
+			}
+
 			if ( pixels.Length > 0 ) measured = MathF.Pow( 2, total / pixels.Length );
+			if ( walls > pixels.Length * FewestWalls ) measuredWallLight = MathF.Pow( baked / walls, 2 ) * BakedStrength;
 		} );
 	}
 
@@ -140,6 +161,7 @@ public sealed class MapLighting : Component, Component.ExecuteInEditor
 
 		attributes.Set( "DsrCubeBlend", blend );
 		attributes.Set( "DsrTone", new Vector4( CurrentExposure, adapted, view.Saturation, 0 ) );
+		attributes.Set( "DsrWallLight", wallLight );
 		attributes.Set( "DsrContrast", view.Contrast );
 		attributes.Set( "DsrBrightness", view.Brightness );
 		attributes.Set( "DsrShadow", new Vector4( view.ShadowStrength, view.ShadowFade.x, 1 / MathF.Max( 1, view.ShadowFade.y ), DistantShadow * view.ShadowStrength ) );
