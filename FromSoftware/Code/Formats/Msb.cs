@@ -1,0 +1,127 @@
+using System;
+using Numerics = System.Numerics;
+
+namespace FromSoftware;
+
+/// <summary>
+/// MSB, which lists the models a map uses, where each one is placed and where light was captured.
+/// </summary>
+static class Msb
+{
+	public enum PartType { MapPiece = 0, Object = 1, Enemy = 2, Player = 4, Collision = 5, SceneObject = 9, SceneEnemy = 10, Connection = 11 }
+
+	/// <summary>
+	/// What collision is for. The other kinds only concern the camera, or tell where someone is. Below deep drops
+	/// there are two planes: one that stops the camera, and below it one that kills.
+	/// </summary>
+	public enum CollisionKind { None = 0, Ground = 8, KillAlone = 14, Kill = 15 }
+
+	/// <summary>
+	/// Something placed on the map. Scripts know it by <paramref name="Entity"/>. It is in the groups <paramref name="Drawn"/>, and from ground
+	/// the groups <paramref name="Shown"/> are seen, in the light of a <paramref name="Capture"/>, by its place in their list, or -1.
+	/// </summary>
+	public readonly record struct Part( PartType Type, string Name, string Model, PartLight Light, bool CastsShadow, int Entity, CollisionKind Kind, DrawGroups Drawn, DrawGroups Shown, int Capture, Numerics.Vector3 Position, Numerics.Vector3 Rotation, Numerics.Vector3 Scale )
+	{
+		public Transform Transform => new(
+			Space.Position( Position ),
+			Space.Rotation( Space.Euler( Rotation * (MathF.PI / 180) ) ),
+			new Vector3( Scale.Z, Scale.X, Scale.Y ) );
+	}
+
+	/// <summary>A place where the light around it was captured, and the number of the cube maps with it.</summary>
+	public readonly record struct Capture( int Number, Numerics.Vector3 Position );
+
+	/// <summary>A light that does not move, and its row in the table of lamps.</summary>
+	public readonly record struct Lamp( int Row, Numerics.Vector3 Position );
+
+	/// <summary>Everything that is read from a map.</summary>
+	public readonly record struct Contents( List<Part> Parts, List<Capture> Captures, List<Lamp> Lamps );
+
+	const int LampEvent = 0, CaptureEvent = 11;
+
+	public static Contents Read( ArchiveData data )
+	{
+		string[] models = [];
+		long[] events = [], points = [];
+		var parts = new List<Part>();
+
+		long section = 0;
+		for ( var guard = 0; guard < 16; guard++ )
+		{
+			var name = data.String( data.UInt32( section + 0x04 ), data.Length );
+			int count = data.Int32( section + 0x08 );
+			if ( count is < 1 or > 1 << 16 ) throw new InvalidDataException( $"Invalid MSB section {name}" );
+
+			// The last offset is the next section rather than an entry
+			var entries = new long[count - 1];
+			for ( var i = 0; i < entries.Length; i++ ) entries[i] = data.UInt32( section + 0x0C + i * 4L );
+
+			if ( name == "MODEL_PARAM_ST" )
+				models = entries.Select( x => data.String( x + data.UInt32( x ), data.Length ) ).ToArray();
+			else if ( name == "PARTS_PARAM_ST" )
+				foreach ( var entry in entries ) ReadPart( data, entry, entries, models, parts );
+			else if ( name == "EVENT_PARAM_ST" ) events = entries;
+			else if ( name == "POINT_PARAM_ST" ) points = entries;
+
+			section = data.UInt32( section + 0x0C + entries.Length * 4L );
+			if ( section == 0 ) break;
+		}
+
+		return new( parts, ReadCaptures( data, events, points ), ReadLamps( data, events, points ) );
+	}
+
+	static List<Lamp> ReadLamps( ArchiveData data, long[] events, long[] points )
+	{
+		var lamps = new List<Lamp>();
+		foreach ( var entry in events )
+		{
+			if ( data.Int32( entry + 0x08 ) != LampEvent ) continue;
+			var point = data.Int32( entry + data.UInt32( entry + 0x10 ) + 0x04 );
+			if ( (uint)point < (uint)points.Length ) lamps.Add( new Lamp( data.Int32( entry + data.UInt32( entry + 0x14 ) ), data.Vector3( points[point] + 0x10 ) ) );
+		}
+
+		return lamps;
+	}
+
+	static List<Capture> ReadCaptures( ArchiveData data, long[] events, long[] points )
+	{
+		var captures = new List<Capture>();
+		foreach ( var entry in events )
+		{
+			if ( data.Int32( entry + 0x08 ) != CaptureEvent ) continue;
+			var common = entry + data.UInt32( entry + 0x10 );
+			var point = data.Int32( common + 0x04 );
+			if ( (uint)point < (uint)points.Length ) captures.Add( new Capture( data.Int32( common + 0x08 ), data.Vector3( points[point] + 0x10 ) ) );
+		}
+
+		return captures;
+	}
+
+	static void ReadPart( ArchiveData data, long entry, long[] places, string[] models, List<Part> parts )
+	{
+		var model = data.Int32( entry + 0x0C );
+		if ( (uint)model >= (uint)models.Length ) return;
+
+		// Settings every part has in common: its event number, then the rows of the light tables
+		var common = entry + data.UInt32( entry + 0x58 );
+		var light = new PartLight( data.Byte( common + 4 ), data.Byte( common + 5 ), data.Byte( common + 6 ), data.Byte( common + 8 ), data.Byte( common + 10 ), data.Byte( common + 11 ) );
+
+		// Settings only this type of part has
+		var type = (PartType)data.Int32( entry + 0x04 );
+		var own = entry + data.UInt32( entry + 0x5C );
+		var kind = type == PartType.Collision ? (CollisionKind)data.Byte( own ) : default;
+		var capture = type == PartType.Collision ? data.Int16( own + 0x02 ) : -1;
+
+		// Most objects are in no group of their own, and are seen whenever the ground or building they belong to is
+		var drawn = DrawGroups.Read( data, entry + 0x38 );
+		if ( type == PartType.Object && drawn.IsEmpty )
+		{
+			var owner = data.Int32( own + 0x04 );
+			drawn = (uint)owner < (uint)places.Length ? DrawGroups.Read( data, places[owner] + 0x38 ) : default;
+			if ( drawn.IsEmpty ) drawn = DrawGroups.All;
+		}
+
+		parts.Add( new Part( type, data.String( entry + data.UInt32( entry ), data.Length ), models[model], light, data.Byte( common + 0x0F ) != 0, data.Int32( common ), kind, drawn, DrawGroups.Read( data, entry + 0x48 ), capture,
+			data.Vector3( entry + 0x14 ), data.Vector3( entry + 0x20 ), data.Vector3( entry + 0x2C ) ) );
+	}
+}

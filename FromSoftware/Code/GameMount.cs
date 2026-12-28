@@ -1,0 +1,136 @@
+using System;
+
+namespace FromSoftware;
+
+/// <summary>
+/// A mounting implementation for Dark Souls: Remastered
+/// </summary>
+/// <remarks>
+/// The parsers are our own. Much about the file formats was learned from SoulsFormats by JKAnderson and contributors,
+/// https://github.com/JKAnderson/SoulsFormats, which is under the GPL-3.0. None of its code is in here.
+/// </remarks>
+public partial class GameMount : BaseGameMount
+{
+	public override string Ident => "dsr";
+	public override string Title => "Dark Souls: Remastered";
+
+	const long appId = 570940;
+
+	public override long? SteamAppId => appId;
+
+	const string MaterialArchive = "mtd/Mtd.mtdbnd.dcx";
+
+	readonly HashSet<string> _textures = new( StringComparer.OrdinalIgnoreCase );
+	readonly HashSet<string> _emptyModels = new( StringComparer.OrdinalIgnoreCase );
+	readonly Dictionary<string, string> _models = new( StringComparer.OrdinalIgnoreCase );
+	Dictionary<string, Mtd.Settings> _materials;
+	BaseFileSystem _fileSystem;
+
+	protected override void Initialize( InitializeContext context )
+	{
+		if ( !context.IsAppInstalled( appId ) )
+			return;
+
+		_fileSystem = context.GetFileSystem( appId );
+		IsInstalled = _fileSystem is not null;
+	}
+
+	protected override void Shutdown()
+	{
+		_textures.Clear();
+		_emptyModels.Clear();
+		_models.Clear();
+		_materials = null;
+	}
+
+	internal bool HasFile( string path ) => _fileSystem.FileExists( path );
+	internal Stream OpenFile( string path ) => _fileSystem.OpenRead( path );
+	internal ArchiveData OpenArchive( string path ) => ArchiveData.Open( _fileSystem.OpenRead( path ) );
+
+	/// <summary>Reads one file out of a BXF3 data file.</summary>
+	internal byte[] ReadSplit( string dataFile, Bnd3.Entry entry )
+	{
+		var bytes = new byte[entry.Size];
+		using ( var stream = OpenFile( dataFile ) )
+		{
+			stream.Position = entry.Offset;
+			stream.ReadExactly( bytes );
+		}
+
+		using var data = ArchiveData.Open( new MemoryStream( bytes ) );
+		return data.Slice( 0, data.Length ).ToArray();
+	}
+
+	/// <summary>Reads the first model of a file. Any others are alternatives to it, such as a broken version or a scabbard.</summary>
+	internal static Flver ReadModel( ArchiveData data )
+	{
+		if ( Flver.IsFlver( data, 0, data.Length ) ) return Flver.Read( data, 0, data.Length );
+		var entry = Bnd3.Read( data ).FirstOrDefault( x => x.Name.EndsWith( ".flver", StringComparison.OrdinalIgnoreCase ) );
+		return entry.Name is null ? null : Flver.Read( data, entry.Offset, entry.Size );
+	}
+
+	/// <summary>Loads the model made from a file, given without its extension, or null if there is none.</summary>
+	internal Model LoadModel( string source ) =>
+		_models.TryGetValue( source, out var path ) ? Model.Load( $"mount://{Ident}/{path}.vmdl" ) : null;
+
+	internal Texture LoadTexture( string[] folders, string name, string area ) =>
+		FindTexture( folders, name, area ) is { } path ? Texture.Load( $"mount://{Ident}/{path}.vtex", false ) : null;
+
+	internal bool HasTexture( string path ) => _textures.Contains( path );
+
+	/// <summary>The path of a texture that a model names, which does not say in which archive it is.</summary>
+	string FindTexture( string[] folders, string name, string area )
+	{
+		foreach ( var folder in folders )
+			if ( Find( folder ) is { } texture ) return texture;
+
+		// Variations of a character share its skin, which is named after another character: c2509
+		if ( name.Length >= 5 && name[0] is 'c' or 'C' && Find( $"chr/{name[..5]}" ) is { } skin ) return skin;
+
+		// Objects also use textures of the area they were made for, which start with its name: m10_wall
+		if ( area is not null && FindInArea( area ) is { } filed ) return filed;
+		return name.Length > 4 && name[0] is 'm' or 'M' && name[3] == '_' ? FindInArea( name[..3] ) : null;
+
+		string Find( string folder ) => _textures.Contains( $"{folder}/{name}" ) ? $"{folder}/{name}" : null;
+		string FindInArea( string from ) => Find( $"map/{from}" ) ?? Find( $"map/{from}/{from}_9999" );
+	}
+
+	/// <summary>The settings of the material definition a model names, with or without its path and extension.</summary>
+	internal Mtd.Settings? FindMaterial( string definition )
+	{
+		_materials ??= ReadMaterials();
+		return _materials.TryGetValue( DefinitionName( definition ), out var settings ) ? settings : null;
+	}
+
+	static string DefinitionName( string path )
+	{
+		var name = path[(path.LastIndexOf( '\\' ) + 1)..];
+		return name.EndsWith( ".mtd", StringComparison.OrdinalIgnoreCase ) ? name[..^4] : name;
+	}
+
+	Dictionary<string, Mtd.Settings> ReadMaterials()
+	{
+		var result = new Dictionary<string, Mtd.Settings>( StringComparer.OrdinalIgnoreCase );
+		try
+		{
+			using var data = OpenArchive( MaterialArchive );
+			foreach ( var file in Bnd3.Read( data ) )
+			{
+				try
+				{
+					result[DefinitionName( file.Name )] = Mtd.Read( data.Slice( file.Offset, file.Size ) );
+				}
+				catch ( Exception e )
+				{
+					Log.Warning( $"No material definition {file.Name}: {e.Message}" );
+				}
+			}
+		}
+		catch ( Exception e )
+		{
+			Log.Warning( $"No material definitions: {e.Message}" );
+		}
+
+		return result;
+	}
+}

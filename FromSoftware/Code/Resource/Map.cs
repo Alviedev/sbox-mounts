@@ -1,0 +1,259 @@
+using System;
+using Numerics = System.Numerics;
+
+namespace FromSoftware;
+
+/// <summary>Assembles a map from its placed pieces, objects, collision and light.</summary>
+class MapLoader( string map ) : SceneLoader<GameMount>
+{
+	/// <summary>The maps there are, by the names of their files.</summary>
+	public static readonly Dictionary<string, string> Maps = new()
+	{
+		["m10_01_00_00"] = "Undead Burg",
+		["m10_02_00_00"] = "Firelink Shrine",
+		["m15_00_00_00"] = "Sen's Fortress",
+		["m18_00_00_00"] = "Kiln of the First Flame",
+		["m18_01_00_00"] = "Undead Asylum"
+	};
+
+	/// <summary>
+	/// The ground whose smooth collision lies meters below the real floor, or is missing. Found by comparing both versions with each
+	/// other and with where the characters of the map stand.
+	/// </summary>
+	static readonly Dictionary<string, string[]> DetailedGround = new()
+	{
+		["m10_01_00_00"] = ["1001B1", "1014B1", "1054B1", "1057B1", "1098B1", "1108B1", "1112B1", "1115B1", "1121B1", "1124B1", "1125B1"],
+		["m10_02_00_00"] = ["0017B2", "0018B2", "0120B2", "0121B2"],
+		["m18_00_00_00"] = ["0001B0", "0002B0", "0004B0", "0005B0", "0008B0", "0011B0", "0014B0", "0015B0", "0022B0"]
+	};
+
+	/// <summary>
+	/// The part of the above that needs the smooth collision as well. The two versions divide the floor differently, so where a piece
+	/// changes to the detailed one, a doorway to the next can be left without any floor.
+	/// </summary>
+	static readonly Dictionary<string, string[]> MendedGround = new()
+	{
+		["m10_01_00_00"] = ["1057B1", "1115B1", "1121B1", "1125B1"],
+		["m10_02_00_00"] = ["0120B2", "0121B2"],
+		["m18_00_00_00"] = ["0014B0", "0015B0"]
+	};
+
+	/// <summary>In the Undead Asylum: the floor, wall and boulder that break, while they do and afterwards.</summary>
+	static readonly HashSet<int> LaterObjects = [1811201, 1811202, 1811211, 1811212, 1811216, 1811217];
+
+	/// <summary>Bodies that hold items: o0500 to o0504. Without the pose that scripts give them they stand upright.</summary>
+	const string Corpse = "o050";
+
+	/// <summary>Far enough to see the sky, which is a model around the whole area.</summary>
+	const float SkyDistance = 300000;
+
+	/// <summary>What the cube maps come to on average, for the engine's ambient light.</summary>
+	const float EnvironmentBrightness = 0.3f;
+
+	DrawParam settings;
+	int block;
+
+	public override string Title => Maps[map];
+
+	public static string FileOf( string map ) => $"map/MapStudio/{map}.msb";
+
+	protected override void BuildScene()
+	{
+		using var data = Host.OpenArchive( FileOf( map ) );
+		var contents = Msb.Read( data );
+		var root = new GameObject( true, map );
+		var world = new GameObject( true, "world" ) { Parent = root };
+		world.Tags.Add( "world" );
+		block = FindBlock( contents.Parts ) ?? int.Parse( map.AsSpan( 4, 2 ) );
+		settings = ReadSettings();
+
+		var placed = new Dictionary<(string, Numerics.Vector3), MapPiece>();
+		foreach ( var part in contents.Parts )
+		{
+			try
+			{
+				AddPart( root, world, part, placed );
+			}
+			catch ( Exception e )
+			{
+				// The rest of the map is still worth a visit
+				Log.Warning( $"No {part.Name} in {map}: {e.Message}" );
+			}
+		}
+
+		var start = contents.Parts.FirstOrDefault( x => x.Type == Msb.PartType.Player ).Transform.WithScale( 1 );
+		new GameObject( true, "spawn" ) { Parent = root, WorldTransform = start }.AddComponent<SpawnPoint>();
+		AddLight( root, contents.Captures, start.Position );
+		foreach ( var lamp in contents.Lamps ) AddLamp( root, lamp );
+	}
+
+	void AddPart( GameObject root, GameObject world, Msb.Part part, Dictionary<(string, Numerics.Vector3), MapPiece> placed )
+	{
+		// Pieces can be shared by variations of an area, and are named after the area
+		var (folder, suffix) = ($"map/{map}", $"A{int.Parse( map.AsSpan( 1, 2 ) )}");
+		switch ( part.Type )
+		{
+			case Msb.PartType.MapPiece:
+				AddModel( world, part, $"{folder}/{part.Model}{suffix}" );
+				break;
+			case Msb.PartType.Object when !part.Model.StartsWith( Corpse, StringComparison.OrdinalIgnoreCase ) && !LaterObjects.Contains( part.Entity ):
+				// Several states of the same thing stand in one place, and scripts pick one
+				if ( placed.TryGetValue( (part.Model, part.Position), out var same ) )
+				{
+					if ( same is not null ) same.Groups = (DrawGroups.Parse( same.Groups ) | part.Drawn).ToString();
+					break;
+				}
+
+				var piece = AddModel( world, part, $"obj/{part.Model}" );
+				placed[(part.Model, part.Position)] = piece;
+				if ( piece is not null && $"obj/{part.Model}".Equals( Bonfire.Source, StringComparison.OrdinalIgnoreCase ) ) piece.GameObject.AddComponent<Bonfire>();
+				break;
+			case Msb.PartType.Collision when part.Kind == Msb.CollisionKind.Ground:
+				AddGround( world, part, $"{folder}/l{part.Model[1..]}{suffix}", $"{folder}/{part.Model}{suffix}" );
+				break;
+			case Msb.PartType.Collision when part.Kind is Msb.CollisionKind.Kill or Msb.CollisionKind.KillAlone:
+				AddKillZone( root, part, $"{folder}/{part.Model}{suffix}" );
+				break;
+		}
+	}
+
+	GameObject Place( GameObject parent, Msb.Part part ) => new( true, part.Name ) { Parent = parent, WorldTransform = part.Transform };
+
+	MapPiece AddModel( GameObject parent, Msb.Part part, string source )
+	{
+		// Some only mark a place. The engine would draw a large sign that the model is missing
+		if ( Host.LoadModel( source ) is not { IsError: false, MeshCount: > 0 } model ) return null;
+		var go = Place( parent, part );
+		var renderer = go.AddComponent<ModelRenderer>();
+		renderer.Model = model;
+		renderer.RenderType = part.CastsShadow ? ModelRenderer.ShadowRenderType.On : ModelRenderer.ShadowRenderType.Off;
+
+		// The solid shapes of the model itself are for things to throw around, and would close arches and gates
+		if ( Host.LoadModel( source + ObjectCollisionLoader.Suffix ) is { Physics.Parts.Count: > 0 } collision ) AddCollider( go, collision );
+
+		if ( settings is not null )
+		{
+			var lighting = go.AddComponent<PartLighting>( false );
+			lighting.IsObject = part.Type == Msb.PartType.Object;
+			var light = settings.Surface( IsUnset( part.Light ) ? PartLight.Usual( block ) : part.Light, block );
+			lighting.Light = lighting.IsObject ? light.WithLeast() : light;
+			lighting.Enabled = true;
+		}
+
+		var piece = go.AddComponent<MapPiece>();
+		piece.Groups = part.Drawn.ToString();
+		return piece;
+	}
+
+	/// <summary>
+	/// Adds what people walk on. The simple version is made for that, while the detailed one has every loose stone to trip on.
+	/// </summary>
+	void AddGround( GameObject parent, Msb.Part part, string smooth, string detailed )
+	{
+		var needsDetail = IsListed( DetailedGround, part.Model );
+		if ( ((needsDetail ? Host.LoadModel( detailed ) : null) ?? Host.LoadModel( smooth ) ?? Host.LoadModel( detailed )) is not { IsError: false } model ) return;
+		var go = Place( parent, part );
+		AddCollider( go, model );
+		if ( IsListed( MendedGround, part.Model ) && Host.LoadModel( smooth ) is { IsError: false } rest ) AddCollider( go, rest );
+
+		var ground = go.AddComponent<MapGround>();
+		(ground.Shown, ground.Capture) = (part.Shown.ToString(), part.Capture);
+		if ( settings is not null && !IsUnset( part.Light ) ) ground.Area = settings.Area( part.Light, block );
+	}
+
+	bool IsListed( Dictionary<string, string[]> list, string model ) => list.TryGetValue( map, out var ground ) && ground.Contains( model[1..], StringComparer.OrdinalIgnoreCase );
+
+	static ModelCollider AddCollider( GameObject go, Model model )
+	{
+		var collider = go.AddComponent<ModelCollider>();
+		(collider.Model, collider.Static) = (model, true);
+		return collider;
+	}
+
+	/// <summary>Where someone who falls too far dies.</summary>
+	void AddKillZone( GameObject parent, Msb.Part part, string source )
+	{
+		if ( Host.LoadModel( source ) is not { IsError: false } model ) return;
+		var go = Place( parent, part );
+		AddCollider( go, model ).IsTrigger = true;
+		var hurt = go.AddComponent<TriggerHurt>();
+		(hurt.Damage, hurt.Rate) = (10000, 0.1f);
+		hurt.DamageTags.Add( "fall" );
+	}
+
+	/// <summary>The area's own light and fog, or null for areas without any.</summary>
+	DrawParam ReadSettings()
+	{
+		try
+		{
+			using var data = Host.OpenArchive( $"param/DrawParam/a{map[1..3]}_DrawParam.parambnd.dcx" );
+			var read = DrawParam.Read( data );
+
+			// Everything without a setting of its own falls back to these, so they have to be there
+			read.Area( PartLight.Usual( block ), block );
+			read.Surface( PartLight.Usual( block ), block );
+			return read;
+		}
+		catch ( Exception e )
+		{
+			Log.Warning( $"No light settings for {map}: {e.Message}" );
+			return null;
+		}
+	}
+
+	/// <summary>The tables of an area have ten rows for each of its maps, which are not always in the order of their names.</summary>
+	static int? FindBlock( List<Msb.Part> parts ) => parts
+		.Where( x => x.Type == Msb.PartType.MapPiece && x.Light.Light is > 0 and < 255 )
+		.GroupBy( x => x.Light.Light / 10 ).MaxBy( x => x.Count() )?.Key;
+
+	/// <summary>Row 0 is only a setting of its own in the first map of an area.</summary>
+	bool IsUnset( PartLight rows ) => block > 0 && rows is { Light: 0, Fog: 0, Scattering: 0 };
+
+	void AddLight( GameObject root, List<Msb.Capture> captures, Vector3 center )
+	{
+		var area = settings?.Area( PartLight.Usual( block ), block );
+		var surface = settings?.Surface( PartLight.Usual( block ), block );
+
+		// The surfaces of the map only take the shadow of the sun. Its light and the ambient light are for what comes from
+		// elsewhere, as bright as something white would be in the map.
+		Vector3 shade = new( 0.5f ), light = new( 0.5f );
+		if ( surface is { } s )
+		{
+			shade = area.Value.ToneMap( (s.SkyAmbient + s.GroundAmbient) * 0.5f );
+			light = area.Value.ToneMap( (s.SkyAmbient + s.GroundAmbient) * 0.5f + s.EnvironmentDiffuse * EnvironmentBrightness ) - shade;
+		}
+
+		var sun = new GameObject( true, "sun" ) { Parent = root, WorldRotation = Rotation.LookAt( area?.ShadowDirection ?? new Vector3( 1, 1, -1 ) ) };
+		var directional = sun.AddComponent<DirectionalLight>();
+		(directional.LightColor, directional.Shadows) = (new Color( light.x, light.y, light.z ), true);
+		new GameObject( true, "ambient" ) { Parent = root }.AddComponent<AmbientLight>().Color = new Color( shade.x, shade.y, shade.z );
+
+		// Metal is black without anything to reflect
+		var probe = new GameObject( true, "reflections" ) { Parent = root, WorldPosition = center + Vector3.Up * 100 }.AddComponent<EnvmapProbe>( false );
+		probe.Mode = EnvmapProbe.EnvmapProbeMode.Realtime;
+		probe.UpdateStrategy = EnvmapProbe.CubemapDynamicUpdate.OnEnabled;
+		probe.Bounds = BBox.FromPositionAndSize( Vector3.Zero, 60000 );
+		probe.ZFar = SkyDistance;
+		probe.Enabled = true;
+		probe.AddComponent<LateReflections>();
+
+		if ( settings is null ) return;
+		var lighting = new GameObject( true, "lighting" ) { Parent = root, WorldPosition = center }.AddComponent<MapLighting>();
+		(lighting.Area, lighting.Surface) = (area.Value, surface.Value);
+		foreach ( var (index, capture) in captures.Index() )
+		{
+			string textures = $"map/{map[..3]}", place = $"{map[..6]}_{capture.Number:0000}";
+			if ( MapLighting.CubeMaps.All( x => Host.HasTexture( $"{textures}/{MapLighting.CubeName( place, x )}" ) ) )
+				lighting.Captures.Add( new() { Index = index, Position = Space.Position( capture.Position ), Folder = $"mount://{Host.Ident}/{textures}", Place = place } );
+		}
+	}
+
+	void AddLamp( GameObject root, Msb.Lamp lamp )
+	{
+		if ( settings?.Lamp( lamp.Row ) is not { } light ) return;
+		var go = new GameObject( true, "lamp" ) { Parent = root, WorldPosition = Space.Position( lamp.Position ) };
+		var point = go.AddComponent<PointLight>();
+		(point.Shadows, point.Radius, point.Attenuation) = (false, light.End, light.Attenuation);
+		go.AddComponent<MapLamp>().Color = light.Color;
+	}
+}
