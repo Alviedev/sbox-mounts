@@ -44,6 +44,9 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 	/// <summary>Bodies that hold items: o0500 to o0504. Without the pose that scripts give them they stand upright.</summary>
 	const string Corpse = "o050";
 
+	/// <summary>How the names of map pieces start that are the sky, and what hangs in it.</summary>
+	const string Sky = "m9";
+
 	/// <summary>Far enough to see the sky, which is a model around the whole area.</summary>
 	const float SkyDistance = 300000;
 
@@ -81,6 +84,7 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 			}
 		}
 
+		AddMissingSky( world );
 		var start = contents.Parts.FirstOrDefault( x => x.Type == Msb.PartType.Player ).Transform.WithScale( 1 );
 		new GameObject( true, "spawn" ) { Parent = root, WorldTransform = start }.AddComponent<SpawnPoint>();
 		AddLight( root, contents.Captures, start.Position );
@@ -159,6 +163,25 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		var ground = go.AddComponent<MapGround>();
 		(ground.Shown, ground.Capture) = (part.Shown.ToString(), part.Capture);
 		if ( settings is not null && !IsUnset( part.Light ) ) ground.Area = settings.Area( part.Light, block );
+	}
+
+	/// <summary>
+	/// Some ground lists no sky, as at the borders of a map, where the game draws that of the next one. Only one map is here, so
+	/// its usual sky is seen from there as well.
+	/// </summary>
+	static void AddMissingSky( GameObject world )
+	{
+		var skies = world.Children.Where( x => x.Name.StartsWith( Sky, StringComparison.OrdinalIgnoreCase ) ).Select( x => x.GetComponent<MapPiece>() ).Where( x => x is not null ).ToArray();
+		var seen = world.Children.Select( x => x.GetComponent<MapGround>() ).Where( x => x is not null ).Select( x => DrawGroups.Parse( x.Shown ) ).Where( x => !x.IsEmpty )
+			.ToLookup( x => string.Join( ' ', skies.Index().Where( y => DrawGroups.Parse( y.Item.Groups ).Shares( x ) ).Select( y => y.Index ) ) );
+		if ( seen.Where( x => x.Key.Length > 0 ).MaxBy( x => x.Count() ) is not { } usual ) return;
+
+		var missing = seen[""].Aggregate( default( DrawGroups ), ( all, x ) => all | x );
+		foreach ( var index in usual.Key.Split( ' ' ) )
+		{
+			var sky = skies[int.Parse( index )];
+			sky.Groups = (DrawGroups.Parse( sky.Groups ) | missing).ToString();
+		}
 	}
 
 	bool IsListed( Dictionary<string, string[]> list, string model ) => list.TryGetValue( map, out var ground ) && ground.Contains( model[1..], StringComparer.OrdinalIgnoreCase );
