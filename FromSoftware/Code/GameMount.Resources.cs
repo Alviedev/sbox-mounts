@@ -84,7 +84,7 @@ public partial class GameMount
 		var indexed = Index( context, archives, file =>
 		{
 			using var data = OpenArchive( file );
-			return (Own: TextureIndex.Read( data ), Split: ReadCharacterTextures( data, file ), IsEmpty: IsEmptyModel( data ), HasPieces: BrokenLoader.Exists( data ));
+			return (Own: TextureIndex.Read( data ), Split: ReadCharacterTextures( data, file ), IsEmpty: IsEmptyModel( data ), HasPieces: BrokenLoader.Exists( data ), IsLadder: IsLadder( data ), Moves: MovingObjectLoader.Exists( data ));
 		} );
 
 		foreach ( var (file, found) in indexed )
@@ -92,9 +92,18 @@ public partial class GameMount
 			var folder = file[..^TextureArchives.First( x => HasExtension( file, x ) ).Length];
 			if ( found.IsEmpty ) _emptyModels.Add( file );
 			if ( found.HasPieces ) _breaking.Add( folder );
+			if ( found.IsLadder ) _ladders.Add( folder );
+			if ( found.Moves ) _moving.Add( folder );
 			foreach ( var texture in found.Own ) AddTexture( context, $"{folder}/{texture.Name}", new ArchiveTextureLoader( file, texture ) );
 			foreach ( var entry in found.Split ) AddTexture( context, $"{folder}/{SplitName( entry )}", new SplitTextureLoader( CharacterTextureFile( file ), entry ) );
 		}
+	}
+
+	static bool IsLadder( ArchiveData data )
+	{
+		if ( !Bnd3.IsBnd3( data ) ) return false;
+		var entry = Bnd3.Read( data ).FirstOrDefault( x => x.Name.EndsWith( ".flver", StringComparison.OrdinalIgnoreCase ) );
+		return entry.Name is not null && Flver.HasMarker( data, entry.Offset, entry.Size, LadderFoot ) && Flver.HasMarker( data, entry.Offset, entry.Size, LadderTop );
 	}
 
 	/// <summary>Whether an archive has a model without any faces. Those only mark a place, or carry a sound or an effect.</summary>
@@ -190,9 +199,23 @@ public partial class GameMount
 		}
 	}
 
+	void ReadDoors( MountContext context )
+	{
+		try
+		{
+			using var data = OpenArchive( TableArchive );
+			foreach ( var (action, clip) in ObjActParam.ReadDoors( data ) ) _doors[action] = clip;
+		}
+		catch ( Exception e )
+		{
+			context.AddError( $"Doors will not open, as their table cannot be read: {e.Message}" );
+		}
+	}
+
 	void AddModels( MountContext context, string[] files, Names names )
 	{
 		ReadFragile( context );
+		ReadDoors( context );
 		foreach ( var file in files )
 		{
 			if ( ModelArchives.FirstOrDefault( x => HasExtension( file, x ) ) is { } extension )
@@ -210,6 +233,7 @@ public partial class GameMount
 				{
 					var fixture = source + ObjectCollisionLoader.Suffix;
 					AddModel( context, fixture, fixture, new ObjectCollisionLoader( file ) { Flags = ResourceFlags.DeveloperOnly } );
+					if ( _moving.Contains( source ) ) AddModel( context, source + MovingObjectLoader.Suffix, source + MovingObjectLoader.Suffix, new MovingObjectLoader( file, [source, SharedParts] ) { Flags = ResourceFlags.DeveloperOnly } );
 					if ( IsBreaking( source ) ) AddModel( context, source + BrokenLoader.Suffix, source + BrokenLoader.Suffix, new BrokenLoader( file, [source, SharedParts] ) { Flags = ResourceFlags.DeveloperOnly } );
 				}
 			}

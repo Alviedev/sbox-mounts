@@ -37,15 +37,18 @@ static class Msb
 	/// <summary>An effect like fire or fog, and its number.</summary>
 	public readonly record struct Effect( int Number, Numerics.Vector3 Position );
 
-	/// <summary>Everything that is read from a map.</summary>
-	public readonly record struct Contents( List<Part> Parts, List<Capture> Captures, List<Lamp> Lamps, List<Effect> Effects );
+	/// <summary>Something people can do with a part, and its row in the table of actions, or -1 for that with the number of the object.</summary>
+	public readonly record struct Use( string Part, int Action );
 
-	const int LampEvent = 0, EffectEvent = 2, CaptureEvent = 11;
+	/// <summary>Everything that is read from a map.</summary>
+	public readonly record struct Contents( List<Part> Parts, List<Capture> Captures, List<Lamp> Lamps, List<Effect> Effects, List<Use> Uses );
+
+	const int LampEvent = 0, EffectEvent = 2, UseEvent = 7, CaptureEvent = 11;
 
 	public static Contents Read( ArchiveData data )
 	{
 		string[] models = [];
-		long[] events = [], points = [];
+		long[] events = [], points = [], places = [];
 		var parts = new List<Part>();
 
 		long section = 0;
@@ -62,7 +65,7 @@ static class Msb
 			if ( name == "MODEL_PARAM_ST" )
 				models = entries.Select( x => data.String( x + data.UInt32( x ), data.Length ) ).ToArray();
 			else if ( name == "PARTS_PARAM_ST" )
-				foreach ( var entry in entries ) ReadPart( data, entry, entries, models, parts );
+				foreach ( var entry in places = entries ) ReadPart( data, entry, entries, models, parts );
 			else if ( name == "EVENT_PARAM_ST" ) events = entries;
 			else if ( name == "POINT_PARAM_ST" ) points = entries;
 
@@ -71,7 +74,7 @@ static class Msb
 		}
 
 		return new( parts, ReadCaptures( data, events, points ), [.. ReadPlaced( data, events, points, LampEvent ).Select( x => new Lamp( x.Number, x.Position ) )],
-			[.. ReadPlaced( data, events, points, EffectEvent ).Select( x => new Effect( x.Number, x.Position ) )] );
+			[.. ReadPlaced( data, events, points, EffectEvent ).Select( x => new Effect( x.Number, x.Position ) )], ReadUses( data, events, places ) );
 	}
 
 	/// <summary>Events of one type that start with a number, and where they are.</summary>
@@ -86,6 +89,20 @@ static class Msb
 		}
 
 		return placed;
+	}
+
+	static List<Use> ReadUses( ArchiveData data, long[] events, long[] places )
+	{
+		var uses = new List<Use>();
+		foreach ( var entry in events )
+		{
+			if ( data.Int32( entry + 0x08 ) != UseEvent ) continue;
+			var own = entry + data.UInt32( entry + 0x14 );
+			var part = data.Int32( own + 0x04 );
+			if ( (uint)part < (uint)places.Length ) uses.Add( new Use( data.String( places[part] + data.UInt32( places[part] ), data.Length ), data.Int16( own + 0x08 ) ) );
+		}
+
+		return uses;
 	}
 
 	static List<Capture> ReadCaptures( ArchiveData data, long[] events, long[] points )
@@ -117,12 +134,12 @@ static class Msb
 		var kind = type == PartType.Collision ? (CollisionKind)data.Byte( own ) : default;
 		var capture = type == PartType.Collision ? data.Int16( own + 0x02 ) : -1;
 
-		// Most objects are in no group of their own, and are seen whenever the ground or building they belong to is
+		// Objects are also seen whenever the ground or building they belong to is, and most are in no group of their own
 		var drawn = DrawGroups.Read( data, entry + 0x38 );
-		if ( type == PartType.Object && drawn.IsEmpty )
+		if ( type == PartType.Object )
 		{
 			var owner = data.Int32( own + 0x04 );
-			drawn = (uint)owner < (uint)places.Length ? DrawGroups.Read( data, places[owner] + 0x38 ) : default;
+			if ( (uint)owner < (uint)places.Length ) drawn |= DrawGroups.Read( data, places[owner] + 0x38 );
 			if ( drawn.IsEmpty ) drawn = DrawGroups.All;
 		}
 

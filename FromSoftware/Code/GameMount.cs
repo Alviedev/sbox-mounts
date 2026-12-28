@@ -23,6 +23,9 @@ public partial class GameMount : BaseGameMount
 	readonly HashSet<string> _textures = new( StringComparer.OrdinalIgnoreCase );
 	readonly HashSet<string> _emptyModels = new( StringComparer.OrdinalIgnoreCase );
 	readonly HashSet<string> _breaking = new( StringComparer.OrdinalIgnoreCase );
+	readonly HashSet<string> _ladders = new( StringComparer.OrdinalIgnoreCase );
+	readonly HashSet<string> _moving = new( StringComparer.OrdinalIgnoreCase );
+	readonly Dictionary<int, int> _doors = [];
 	readonly Dictionary<string, string> _models = new( StringComparer.OrdinalIgnoreCase );
 	Dictionary<string, Mtd.Settings> _materials;
 	BaseFileSystem _fileSystem;
@@ -41,6 +44,9 @@ public partial class GameMount : BaseGameMount
 		_textures.Clear();
 		_emptyModels.Clear();
 		_breaking.Clear();
+		_ladders.Clear();
+		_moving.Clear();
+		_doors.Clear();
 		_models.Clear();
 		_materials = null;
 	}
@@ -77,6 +83,28 @@ public partial class GameMount : BaseGameMount
 
 	/// <summary>Whether an object falls to pieces at any blow.</summary>
 	internal bool IsBreaking( string source ) => _breaking.Contains( source );
+
+	/// <summary>
+	/// The name of the animation that opens a door, or null if it is none. <paramref name="action"/> is the row of what people do with it,
+	/// or less than 0 for the row with the object's own number.
+	/// </summary>
+	internal string FindDoor( string model, int action )
+	{
+		if ( action < 0 && !int.TryParse( model.AsSpan( 1 ), out action ) ) return null;
+		return _doors.TryGetValue( action, out var clip ) ? MovingObjectLoader.ClipName( clip ) : null;
+	}
+
+	/// <summary>The markers of a ladder where someone stands before climbing up and down.</summary>
+	const int LadderFoot = 191, LadderTop = 192;
+
+	/// <summary>Where someone stands below and above a ladder, or null if the object is something else.</summary>
+	internal (Vector3 Foot, Vector3 Top)? FindLadder( string source )
+	{
+		if ( !_ladders.Contains( source ) ) return null;
+		using var data = OpenArchive( $"{source}.objbnd.dcx" );
+		var markers = ReadModel( data ).Markers;
+		return (Space.Position( markers.First( x => x.Number == LadderFoot ).Position ), Space.Position( markers.First( x => x.Number == LadderTop ).Position ));
+	}
 
 	internal Texture LoadTexture( string[] folders, string name, string area ) =>
 		FindTexture( folders, name, area ) is { } path ? Texture.Load( $"mount://{Ident}/{path}.vtex", false ) : null;

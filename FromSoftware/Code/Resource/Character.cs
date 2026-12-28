@@ -27,10 +27,7 @@ class CharacterLoader( string character, ulong parts ) : ResourceLoader<GameMoun
 			try
 			{
 				archive = Host.OpenArchive( AnimationsOf( character ) );
-				files = Bnd3.Read( archive ).Where( x => x.Name.EndsWith( ".hkx", StringComparison.OrdinalIgnoreCase ) )
-					.DistinctBy( NameOf ).ToDictionary( NameOf, StringComparer.OrdinalIgnoreCase );
-				if ( !files.Remove( "skeleton", out var frame ) ) throw new InvalidDataException( "It is missing" );
-				skeleton = HavokSkeleton.Read( archive.Slice( frame.Offset, frame.Size ).ToArray() );
+				(skeleton, files) = CharacterRig.ReadFiles( archive );
 			}
 			catch ( Exception e )
 			{
@@ -59,25 +56,7 @@ class CharacterLoader( string character, ulong parts ) : ResourceLoader<GameMoun
 		ModelMeshes.Add( builder, model, new MaterialLibrary( Host, Path, TextureFolders ), meshes, parts );
 		Ragdoll.Add( builder, skeleton, meshes.Where( ( _, i ) => !ModelMeshes.IsHidden( model.Materials[model.Meshes[i].Material].Name, parts ) ) );
 
-		var failed = new List<string>();
-		string reason = null;
-		foreach ( var (name, file) in files.OrderBy( x => x.Key, StringComparer.Ordinal ) )
-		{
-			try
-			{
-				var loops = int.TryParse( name.AsSpan( name.IndexOf( '_' ) + 1 ), out var number ) && number < FirstAction;
-				CharacterRig.AddClip( builder, skeleton, name, HavokAnimation.Read( archive.Slice( file.Offset, file.Size ).ToArray() ), loops );
-			}
-			catch ( Exception e )
-			{
-				failed.Add( name );
-				reason ??= e.Message;
-			}
-		}
-
-		if ( failed.Count > 0 ) Log.Warning( $"{failed.Count} of {files.Count} animations of {character} are missing, such as {failed[0]}: {reason}" );
+		CharacterRig.AddClips( builder, skeleton, archive, files, x => x < FirstAction, character );
 		return builder.Create().KeepMaterials();
 	}
-
-	static string NameOf( Bnd3.Entry entry ) => System.IO.Path.GetFileNameWithoutExtension( entry.Name[(entry.Name.LastIndexOf( '\\' ) + 1)..] ).ToLowerInvariant();
 }

@@ -121,7 +121,40 @@ static class CharacterRig
 		}
 	}
 
-	public static void AddClip( ModelBuilder builder, HavokSkeleton skeleton, string name, HavokAnimation animation, bool loops )
+	/// <summary>Reads the skeleton of an archive of animations, and finds those by their names.</summary>
+	public static (HavokSkeleton Skeleton, Dictionary<string, Bnd3.Entry> Clips) ReadFiles( ArchiveData archive )
+	{
+		var files = Bnd3.Read( archive ).Where( x => x.Name.EndsWith( ".hkx", StringComparison.OrdinalIgnoreCase ) )
+			.DistinctBy( NameOf ).ToDictionary( NameOf, StringComparer.OrdinalIgnoreCase );
+		if ( !files.Remove( "skeleton", out var frame ) ) throw new InvalidDataException( "It is missing" );
+		return (HavokSkeleton.Read( archive.Slice( frame.Offset, frame.Size ).ToArray() ), files);
+	}
+
+	static string NameOf( Bnd3.Entry entry ) => System.IO.Path.GetFileNameWithoutExtension( entry.Name[(entry.Name.LastIndexOf( '\\' ) + 1)..] ).ToLowerInvariant();
+
+	/// <summary>Adds all animations that can be read. <paramref name="loops"/> tells by the number of one whether it goes on and on.</summary>
+	public static void AddClips( ModelBuilder builder, HavokSkeleton skeleton, ArchiveData archive, Dictionary<string, Bnd3.Entry> files, Func<int, bool> loops, string owner )
+	{
+		var failed = new List<string>();
+		string reason = null;
+		foreach ( var (name, file) in files.OrderBy( x => x.Key, StringComparer.Ordinal ) )
+		{
+			try
+			{
+				var isLoop = int.TryParse( name.AsSpan( name.IndexOf( '_' ) + 1 ), out var number ) && loops( number );
+				AddClip( builder, skeleton, name, HavokAnimation.Read( archive.Slice( file.Offset, file.Size ).ToArray() ), isLoop );
+			}
+			catch ( Exception e )
+			{
+				failed.Add( name );
+				reason ??= e.Message;
+			}
+		}
+
+		if ( failed.Count > 0 ) Log.Warning( $"{failed.Count} of {files.Count} animations of {owner} are missing, such as {failed[0]}: {reason}" );
+	}
+
+	static void AddClip( ModelBuilder builder, HavokSkeleton skeleton, string name, HavokAnimation animation, bool loops )
 	{
 		// First, so that one that fails leaves no empty animation behind
 		var poses = Poses( skeleton, animation );

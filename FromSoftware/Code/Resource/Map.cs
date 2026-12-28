@@ -87,6 +87,8 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 
 	DrawParam settings;
 	int block;
+	ILookup<string, int> uses;
+	Dictionary<int, int> scriptedDoors;
 
 	public override string Title => Maps[map];
 
@@ -101,6 +103,8 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		world.Tags.Add( "world" );
 		block = FindBlock( contents.Parts ) ?? int.Parse( map.AsSpan( 4, 2 ) );
 		settings = ReadSettings();
+		uses = contents.Uses.ToLookup( x => x.Part, x => x.Action );
+		scriptedDoors = ReadScriptedDoors();
 
 		var placed = new Dictionary<(string, Numerics.Vector3), MapPiece>();
 		foreach ( var part in contents.Parts )
@@ -117,6 +121,7 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		}
 
 		AddMissingSky( world );
+		AddWater( root, world );
 		var starts = contents.Parts.Where( x => x.Type == Msb.PartType.Player ).ToArray();
 		var chosen = Starts.TryGetValue( map, out var entity ) ? Array.FindIndex( starts, x => x.Entity == entity ) : 0;
 		var start = starts.ElementAtOrDefault( Math.Max( 0, chosen ) ).Transform.WithScale( 1 );
@@ -125,6 +130,21 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		foreach ( var lamp in contents.Lamps ) AddLamp( root, lamp );
 		foreach ( var effect in contents.Effects.Where( x => x.Number is TorchEffect or CandleEffect ) )
 			new GameObject( true, "flame" ) { Parent = root, WorldPosition = Space.Position( effect.Position ) }.AddComponent<MapFlame>().IsCandle = effect.Number == CandleEffect;
+	}
+
+	/// <summary>Doors with a key or a side they open from are left to scripts. Variations of a map share those of the first.</summary>
+	Dictionary<int, int> ReadScriptedDoors()
+	{
+		try
+		{
+			using var data = Host.OpenArchive( $"event/{map[..^2]}00.emevd.dcx" );
+			return Emevd.ReadDoors( data );
+		}
+		catch ( Exception e )
+		{
+			Log.Warning( $"Some doors of {map} will not open: {e.Message}" );
+			return [];
+		}
 	}
 
 	void AddPart( GameObject root, GameObject world, Msb.Part part, Dictionary<(string, Numerics.Vector3), MapPiece> placed )
@@ -146,8 +166,16 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 
 				// What moves is no part of the world
 				var source = $"obj/{part.Model}";
-				var piece = AddModel( Host.IsBreaking( source ) ? root : world, part, source );
+				var opening = uses[part.Name].Select( x => Host.FindDoor( part.Model, x ) ).FirstOrDefault( x => x is not null );
+				if ( opening is null && scriptedDoors.TryGetValue( part.Entity, out var clip ) ) opening = MovingObjectLoader.ClipName( clip );
+				var piece = AddModel( Host.IsBreaking( source ) || opening is not null ? root : world, part, source, opening );
 				placed[(part.Model, part.Position)] = piece;
+				if ( Host.FindLadder( source ) is { } ladder && AddLadder( root, part, ladder.Foot, ladder.Top ) && piece?.GetComponent<ModelCollider>() is { } rails )
+				{
+					// They stand in the way of whoever steps onto it from above
+					rails.Destroy();
+				}
+
 				if ( piece is not null && source.Equals( Bonfire.Source, StringComparison.OrdinalIgnoreCase ) ) piece.GameObject.AddComponent<Bonfire>();
 				break;
 			case Msb.PartType.Collision when part.Kind == Msb.CollisionKind.Ground:
@@ -161,12 +189,15 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 
 	GameObject Place( GameObject parent, Msb.Part part ) => new( true, part.Name ) { Parent = parent, WorldTransform = part.Transform };
 
-	MapPiece AddModel( GameObject parent, Msb.Part part, string source )
+	/// <summary>Adds what is seen and solid of a part. A door has the name of the animation that opens it.</summary>
+	MapPiece AddModel( GameObject parent, Msb.Part part, string source, string opening = null )
 	{
 		// Some only mark a place. The engine would draw a large sign that the model is missing
 		if ( Host.LoadModel( source ) is not { IsError: false, MeshCount: > 0 } model ) return null;
 		var go = Place( parent, part );
-		if ( Host.IsBreaking( source ) )
+		var isDoor = opening is not null && AddDoor( go, part, model, source, opening );
+		if ( isDoor ) go.NetworkMode = NetworkMode.Object;
+		else if ( Host.IsBreaking( source ) )
 		{
 			// It hangs on its wall until something touches it
 			var prop = go.AddComponent<Prop>();
@@ -182,7 +213,7 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		}
 
 		// The solid shapes of the model itself are for things to throw around, and would close arches and gates
-		if ( !Host.IsBreaking( source ) && Host.LoadModel( source + ObjectCollisionLoader.Suffix ) is { Physics.Parts.Count: > 0 } collision ) AddCollider( go, collision );
+		if ( !isDoor && !Host.IsBreaking( source ) && Host.LoadModel( source + ObjectCollisionLoader.Suffix ) is { Physics.Parts.Count: > 0 } collision ) AddCollider( go, collision );
 
 		if ( settings is not null )
 		{
@@ -196,6 +227,56 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		var piece = go.AddComponent<MapPiece>();
 		(piece.Groups, piece.Place) = (part.Drawn.ToString(), go.WorldPosition);
 		return piece;
+	}
+
+	/// <summary>How close to the ground water has to be for anyone to get to it, or to shoot at it. The rest is scenery.</summary>
+	const float WaterReach = 1000;
+
+	/// <summary>Lets things splash and swim in the water of the map.</summary>
+	static void AddWater( GameObject root, GameObject world )
+	{
+		var grounds = world.Children.Where( x => x.GetComponent<MapGround>() is not null ).Select( x => x.GetComponent<ModelCollider>().Model.PhysicsBounds.Transform( x.WorldTransform ).Grow( WaterReach ) ).ToArray();
+		foreach ( var piece in world.Children.Where( x => x.GetComponent<MapPiece>() is not null ).ToArray() )
+			foreach ( var area in WaterAreas.Of( piece.GetComponent<ModelRenderer>().Model ) )
+			{
+				var place = area.Transform( piece.WorldTransform );
+				if ( !grounds.Any( x => x.Overlaps( place ) ) ) continue;
+				new GameObject( true, "water" ) { Parent = root, WorldPosition = place.Center, WorldRotation = piece.WorldRotation }.AddComponent<MapWater>().Size = area.Size * piece.WorldScale;
+			}
+	}
+
+	/// <summary>Makes a part a door that people can open. False if it has no such animation.</summary>
+	bool AddDoor( GameObject go, Msb.Part part, Model solid, string source, string opening )
+	{
+		if ( Host.LoadModel( source + MovingObjectLoader.Suffix ) is not { IsError: false } model || !model.AnimationNames.Contains( opening ) ) return false;
+		var body = go.AddComponent<SkinnedModelRenderer>();
+		(body.Model, body.UseAnimGraph) = (model, false);
+		body.RenderType = part.CastsShadow ? ModelRenderer.ShadowRenderType.On : ModelRenderer.ShadowRenderType.Off;
+		AddCollider( go, solid );
+		var door = go.AddComponent<MapDoor>();
+		(door.Body, door.Clip) = (body, opening);
+		return true;
+	}
+
+	/// <summary>How wide the space is that someone climbs in, how deep, and how far its middle is in front of where they start.</summary>
+	const float LadderWidth = 40, LadderDepth = 30, LadderReach = 12;
+
+	/// <summary>Some benches and stairs have the markers of a ladder at one height.</summary>
+	const float LowestLadder = 60;
+
+	/// <summary>Adds what the engine's players climb in, who face along its thin side. False if there is nothing to climb.</summary>
+	static bool AddLadder( GameObject parent, Msb.Part part, Vector3 foot, Vector3 top )
+	{
+		(foot, top) = (part.Transform.PointToWorld( foot ), part.Transform.PointToWorld( top ));
+		var facing = (top - foot).WithZ( 0 ).Normal;
+		if ( top.z - foot.z < LowestLadder || facing.IsNearlyZero() ) return false;
+		var go = new GameObject( true, "ladder" ) { Parent = parent, WorldPosition = (foot + facing * LadderReach).WithZ( (foot.z + top.z) / 2 ), WorldRotation = Rotation.LookAt( facing ) };
+		go.Tags.Add( "ladder" );
+		var space = go.AddComponent<BoxCollider>();
+		(space.Scale, space.IsTrigger, space.Static) = (new Vector3( LadderDepth, LadderWidth, top.z - foot.z ), true, true);
+		var ladder = go.AddComponent<MapLadder>();
+		(ladder.Top, ladder.Edge) = (top, foot.WithZ( top.z ));
+		return true;
 	}
 
 	/// <summary>

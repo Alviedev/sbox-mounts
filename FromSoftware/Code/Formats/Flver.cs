@@ -29,11 +29,16 @@ sealed class Flver
 
 	public sealed record Mesh( int Material, bool TwoSided, Vertex[] Vertices, int[] Indices );
 
+	/// <summary>A marked point, such as where someone starts to climb. Several can have the same number.</summary>
+	public readonly record struct Marker( int Number, Numerics.Vector3 Position );
+
 	public Material[] Materials { get; private init; }
 	public Bone[] Bones { get; private init; }
 	public List<Mesh> Meshes { get; } = [];
+	public List<Marker> Markers { get; } = [];
 
 	const int HeaderSize = 0x80;
+	const int MarkerSize = 0x40;
 	const float UvScale = 1f / 1024;
 
 	/// <summary>Faces for lower levels of detail, or for motion blur.</summary>
@@ -44,6 +49,17 @@ sealed class Flver
 
 	/// <summary>Whether it is a model with no meshes, from its header alone.</summary>
 	public static bool IsEmpty( ArchiveData data, long start, long length ) => IsFlver( data, start, length ) && data.Int32( start + 0x20 ) == 0;
+
+	/// <summary>Whether a model has a marker with this number, without reading the rest of it.</summary>
+	public static bool HasMarker( ArchiveData data, long start, long length, int number )
+	{
+		if ( !IsFlver( data, start, length ) ) return false;
+		var count = data.Int32( start + 0x14 );
+		if ( count < 0 || HeaderSize + (long)count * MarkerSize > length ) return false;
+		for ( var i = 0; i < count; i++ )
+			if ( data.Int16( start + HeaderSize + i * (long)MarkerSize + 0x1C ) == number ) return true;
+		return false;
+	}
 
 	public static Flver Read( ArchiveData file, long start, long length )
 	{
@@ -65,7 +81,7 @@ sealed class Flver
 		var unicode = data.Byte( 0x49 ) != 0;
 		string Text( long offset ) => unicode ? data.WideString( offset ) : data.String( offset, data.Length );
 
-		long materials = HeaderSize + dummyCount * 0x40L;
+		long materials = HeaderSize + dummyCount * (long)MarkerSize;
 		long bones = materials + materialCount * 0x20L;
 		long meshes = bones + boneCount * 0x80L;
 		long faceSets = meshes + meshCount * 0x30L;
@@ -79,6 +95,14 @@ sealed class Flver
 			Materials = new Material[materialCount],
 			Bones = ReadBones( data, bones, boneCount, Text )
 		};
+
+		for ( var i = 0; i < dummyCount; i++ )
+		{
+			var entry = HeaderSize + i * (long)MarkerSize;
+			int bone = data.Int16( entry + 0x1E );
+			var position = data.Vector3( entry );
+			model.Markers.Add( new Marker( data.Int16( entry + 0x1C ), (uint)bone < (uint)boneCount ? Numerics.Vector3.Transform( position, model.Bones[bone].World ) : position ) );
+		}
 
 		for ( var i = 0; i < materialCount; i++ )
 		{

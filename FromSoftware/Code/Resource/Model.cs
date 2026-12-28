@@ -126,10 +126,18 @@ class ModelLoader( string file, string[] textureFolders, string pieces = null ) 
 			indices.AddRange( mesh.Indices.Select( x => x + first ) );
 		}
 
-		ModelMeshes.Add( builder, model, new MaterialLibrary( host, path, textureFolders ), meshes, parts );
+		var materials = new MaterialLibrary( host, path, textureFolders );
+		ModelMeshes.Add( builder, model, materials, meshes, parts );
 		if ( indices.Count == 0 ) return builder.Create();
 		builder.AddTraceMesh( points, indices );
-		if ( archive is null ) return builder.Create().KeepMaterials();
+		if ( archive is null )
+		{
+			// Only pieces of maps have none
+			var piece = builder.Create().KeepMaterials();
+			WaterAreas.Remember( piece, model.Meshes.Index().Where( x => materials.IsWater( model.Materials[x.Item.Material] ) ).Select( x => (meshes[x.Index].Select( y => y.Position ).ToArray(), x.Item.Indices) ) );
+			return piece;
+		}
+
 		var hulls = ReadCollision( archive ).SelectMany( x => x.Hulls.Concat<IReadOnlyCollection<Vector3>>( Shapes.Patches( x.Vertices, x.Indices ) ) ).ToArray();
 		foreach ( var hull in hulls.Length > 0 ? hulls : [points] ) builder.AddCollisionHull( Shapes.Hull( hull ) );
 		builder.WithMass( Shapes.Weight( hulls.Length > 0 ? hulls : [points] ) );

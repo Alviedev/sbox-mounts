@@ -27,15 +27,24 @@ sealed class MaterialLibrary( GameMount host, string modelPath, string[] texture
 		return material;
 	}
 
+	/// <summary>Water only has ripples, no color of its own.</summary>
+	Mtd.WaterLook? FindWater( Flver.Material source ) => Find( source, "g_Diffuse" ) is null ? host.FindMaterial( source.Shader )?.Water : null;
+
+	static bool Is( Flver.Material source, string part ) => source.Shader.Contains( part, StringComparison.OrdinalIgnoreCase );
+
+	public bool IsWater( Flver.Material source ) => FindWater( source ) is not null || Is( source, WaterMark );
+
+	/// <summary>What the names of the definitions of simple water have.</summary>
+	const string WaterMark = "[We]";
+
 	Material Create( Flver.Material source, string path, bool twoSided )
 	{
 		var material = Material.Create( path, Shader );
-		bool Is( string part ) => source.Shader.Contains( part, StringComparison.OrdinalIgnoreCase );
+		bool Is( string part ) => MaterialLibrary.Is( source, part );
 
-		// Water only has ripples, no color of its own
 		var settings = host.FindMaterial( source.Shader );
-		var look = Find( source, "g_Diffuse" ) is null ? settings?.Water : null;
-		var water = look is not null || Is( "[We]" );
+		var look = FindWater( source );
+		var water = look is not null || Is( WaterMark );
 		var blend = settings?.Blend ?? (Is( "_Edge" ) ? Mtd.Cut : Is( "_Add" ) ? Mtd.Add : Is( "_Alp" ) ? Mtd.Mix : 0);
 		if ( blend == Mtd.Cut ) material.SetFeature( "F_ALPHA_TEST", 1 );
 		else if ( blend == Mtd.Add ) material.SetFeature( "F_ADDITIVE_BLEND", 1 );
