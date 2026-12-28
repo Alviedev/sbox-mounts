@@ -73,8 +73,11 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 	/// <summary>In the Undead Asylum: the floor, wall and boulder that break, while they do and afterwards.</summary>
 	static readonly HashSet<int> LaterObjects = [1811201, 1811202, 1811211, 1811212, 1811216, 1811217];
 
-	/// <summary>Bodies that hold items: o0500 to o0504. Without the pose that scripts give them they stand upright.</summary>
-	const string Corpse = "o050";
+	/// <summary>
+	/// Bodies that hold items (o0500 to o0504), and people who were cursed (o0100 and o0101), kept in the air until they are needed.
+	/// Without the pose that scripts give them they stand upright.
+	/// </summary>
+	static readonly string[] Unposed = ["o050", "o010"];
 
 	/// <summary>How the names of map pieces start that are the sky, and what hangs in it.</summary>
 	const string Sky = "m9";
@@ -156,7 +159,7 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 			case Msb.PartType.MapPiece:
 				AddModel( world, part, $"{folder}/{part.Model}{suffix}" );
 				break;
-			case Msb.PartType.Object when !part.Model.StartsWith( Corpse, StringComparison.OrdinalIgnoreCase ) && !LaterObjects.Contains( part.Entity ):
+			case Msb.PartType.Object when !Unposed.Any( x => part.Model.StartsWith( x, StringComparison.OrdinalIgnoreCase ) ) && !LaterObjects.Contains( part.Entity ):
 				// Several states of the same thing stand in one place, and scripts pick one
 				if ( placed.TryGetValue( (part.Model, part.Position), out var same ) )
 				{
