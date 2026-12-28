@@ -29,26 +29,25 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		["m18_01_00_00"] = "Undead Asylum"
 	};
 
+	const int CandleEffect = 511, TorchEffect = 530;
+
 	/// <summary>
-	/// The ground whose smooth collision lies meters below the real floor, or is missing. Found by comparing both versions with each
-	/// other and with where the characters of the map stand.
+	/// The ground whose smooth collision lacks much of the real floor. Found by comparing both versions with each other.
 	/// </summary>
 	static readonly Dictionary<string, string[]> DetailedGround = new()
 	{
-		["m10_00_00_00"] = ["0004B0", "0011B0", "0026B0", "0058B0", "0072B0", "0075B0", "0076B0", "0077B0", "0078B0"],
-		["m10_01_00_00"] = ["1001B1", "1014B1", "1054B1", "1057B1", "1098B1", "1108B1", "1112B1", "1115B1", "1121B1", "1124B1", "1125B1"],
-		["m10_02_00_00"] = ["0017B2", "0018B2", "0120B2", "0121B2"],
-		["m11_00_00_00"] = ["0035B0", "0041B0", "2037B0"],
-		["m12_00_00_01"] = ["0000B0", "0009B0", "0018B0", "0034B0", "0060B0", "0069B0", "0082B0", "0084B0", "0085B0", "0118B0", "0119B0"],
-		["m12_01_00_00"] = ["0018B1", "0026B1", "0099B1", "1112B1", "2002B1", "2003B1", "2005B1", "2006B1", "2101B1", "2108B1", "3095B1"],
-		["m13_01_00_00"] = ["0000B1", "0029B1"],
-		["m13_02_00_00"] = ["0110B2"],
+		["m10_01_00_00"] = ["1001B1", "1014B1", "1098B1", "1112B1", "1115B1", "1124B1", "1125B1"],
+		["m10_02_00_00"] = ["0017B2", "0018B2"],
+		["m11_00_00_00"] = ["2037B0"],
+		["m12_00_00_01"] = ["0000B0", "0009B0", "0018B0", "0034B0", "0060B0", "0069B0", "0118B0", "0119B0"],
+		["m12_01_00_00"] = ["0099B1", "1112B1", "2101B1", "2108B1", "3095B1"],
+		["m13_01_00_00"] = ["0029B1"],
 		["m14_00_00_00"] = ["0032B0", "0801B0", "0802B0"],
-		["m14_01_00_00"] = ["0007B1", "2903B1", "2904B1"],
+		["m14_01_00_00"] = ["0007B1"],
 		["m15_01_00_00"] = ["0001B1", "0025B1", "0027B1", "0041B1", "0042B1", "0116B1"],
 		["m16_00_00_00"] = ["0024B0", "0041B0", "0100B0"],
-		["m17_00_00_00"] = ["0005B0", "0015B0", "0022B0", "0023B0", "0024B0", "0032B0", "0034B0", "0041B0", "0044B0", "0045B0", "0049B0", "0057B0", "0058B0", "0090B0", "0093B0", "0101B0", "0103B0", "0124B0"],
-		["m18_00_00_00"] = ["0001B0", "0002B0", "0004B0", "0005B0", "0008B0", "0011B0", "0014B0", "0015B0", "0022B0"]
+		["m17_00_00_00"] = ["0005B0", "0015B0", "0022B0", "0023B0", "0024B0", "0032B0", "0041B0", "0044B0", "0045B0", "0049B0", "0090B0", "0093B0", "0101B0", "0124B0"],
+		["m18_00_00_00"] = ["0011B0", "0014B0"]
 	};
 
 	/// <summary>
@@ -57,16 +56,12 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 	/// </summary>
 	static readonly Dictionary<string, string[]> MendedGround = new()
 	{
-		["m10_00_00_00"] = ["0011B0", "0026B0", "0075B0", "0076B0", "0077B0"],
-		["m10_01_00_00"] = ["1057B1", "1115B1", "1121B1", "1125B1"],
-		["m10_02_00_00"] = ["0120B2", "0121B2"],
-		["m11_00_00_00"] = ["0035B0"],
+		["m10_01_00_00"] = ["1115B1", "1125B1"],
 		["m12_00_00_01"] = ["0009B0", "0018B0", "0034B0"],
 		["m12_01_00_00"] = ["2101B1", "3095B1"],
-		["m14_01_00_00"] = ["2903B1", "2904B1"],
 		["m15_01_00_00"] = ["0025B1", "0027B1"],
-		["m17_00_00_00"] = ["0022B0", "0023B0", "0032B0", "0101B0", "0103B0", "0124B0"],
-		["m18_00_00_00"] = ["0014B0", "0015B0"]
+		["m17_00_00_00"] = ["0022B0", "0023B0", "0032B0", "0101B0", "0124B0"],
+		["m18_00_00_00"] = ["0014B0"]
 	};
 
 	/// <summary>
@@ -128,6 +123,8 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		new GameObject( true, "spawn" ) { Parent = root, WorldTransform = start }.AddComponent<SpawnPoint>();
 		AddLight( root, contents.Captures, start.Position );
 		foreach ( var lamp in contents.Lamps ) AddLamp( root, lamp );
+		foreach ( var effect in contents.Effects.Where( x => x.Number is TorchEffect or CandleEffect ) )
+			new GameObject( true, "flame" ) { Parent = root, WorldPosition = Space.Position( effect.Position ) }.AddComponent<MapFlame>().IsCandle = effect.Number == CandleEffect;
 	}
 
 	void AddPart( GameObject root, GameObject world, Msb.Part part, Dictionary<(string, Numerics.Vector3), MapPiece> placed )
@@ -147,9 +144,11 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 					break;
 				}
 
-				var piece = AddModel( world, part, $"obj/{part.Model}" );
+				// What moves is no part of the world
+				var source = $"obj/{part.Model}";
+				var piece = AddModel( Host.IsBreaking( source ) ? root : world, part, source );
 				placed[(part.Model, part.Position)] = piece;
-				if ( piece is not null && $"obj/{part.Model}".Equals( Bonfire.Source, StringComparison.OrdinalIgnoreCase ) ) piece.GameObject.AddComponent<Bonfire>();
+				if ( piece is not null && source.Equals( Bonfire.Source, StringComparison.OrdinalIgnoreCase ) ) piece.GameObject.AddComponent<Bonfire>();
 				break;
 			case Msb.PartType.Collision when part.Kind == Msb.CollisionKind.Ground:
 				AddGround( world, part, $"{folder}/l{part.Model[1..]}{suffix}", $"{folder}/{part.Model}{suffix}" );
@@ -167,12 +166,23 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		// Some only mark a place. The engine would draw a large sign that the model is missing
 		if ( Host.LoadModel( source ) is not { IsError: false, MeshCount: > 0 } model ) return null;
 		var go = Place( parent, part );
-		var renderer = go.AddComponent<ModelRenderer>();
-		renderer.Model = model;
-		renderer.RenderType = part.CastsShadow ? ModelRenderer.ShadowRenderType.On : ModelRenderer.ShadowRenderType.Off;
+		if ( Host.IsBreaking( source ) )
+		{
+			// It hangs on its wall until something touches it
+			var prop = go.AddComponent<Prop>();
+			(prop.StartAsleep, prop.Model) = (true, model);
+			go.NetworkMode = NetworkMode.Object;
+			go.Tags.Add( "removable" );
+		}
+		else
+		{
+			var renderer = go.AddComponent<ModelRenderer>();
+			renderer.Model = model;
+			renderer.RenderType = part.CastsShadow ? ModelRenderer.ShadowRenderType.On : ModelRenderer.ShadowRenderType.Off;
+		}
 
 		// The solid shapes of the model itself are for things to throw around, and would close arches and gates
-		if ( Host.LoadModel( source + ObjectCollisionLoader.Suffix ) is { Physics.Parts.Count: > 0 } collision ) AddCollider( go, collision );
+		if ( !Host.IsBreaking( source ) && Host.LoadModel( source + ObjectCollisionLoader.Suffix ) is { Physics.Parts.Count: > 0 } collision ) AddCollider( go, collision );
 
 		if ( settings is not null )
 		{
@@ -184,7 +194,7 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		}
 
 		var piece = go.AddComponent<MapPiece>();
-		piece.Groups = part.Drawn.ToString();
+		(piece.Groups, piece.Place) = (part.Drawn.ToString(), go.WorldPosition);
 		return piece;
 	}
 
@@ -206,7 +216,7 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 
 	/// <summary>
 	/// Some ground lists no sky, as at the borders of a map, where the game draws that of the next one. Only one map is here, so
-	/// its usual sky is seen from there as well.
+	/// its usual sky is seen from there as well. Not what only stands behind some windows, as in the Depths: it would cut through rooms.
 	/// </summary>
 	static void AddMissingSky( GameObject world )
 	{
@@ -219,8 +229,16 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		foreach ( var index in usual.Key.Split( ' ' ) )
 		{
 			var sky = skies[int.Parse( index )];
+			if ( !SurroundsGround( sky, world ) ) continue;
 			sky.Groups = (DrawGroups.Parse( sky.Groups ) | missing).ToString();
 		}
+	}
+
+	static bool SurroundsGround( MapPiece sky, GameObject world )
+	{
+		var around = sky.GetComponent<ModelRenderer>().Model.Bounds.Transform( sky.WorldTransform );
+		return world.Children.Where( x => x.GetComponent<MapGround>() is not null ).Select( x => x.GetComponent<ModelCollider>().Model.PhysicsBounds.Transform( x.WorldTransform ) )
+			.All( x => around.Mins.x < x.Mins.x && around.Mins.y < x.Mins.y && around.Maxs.x > x.Maxs.x && around.Maxs.y > x.Maxs.y );
 	}
 
 	bool IsListed( Dictionary<string, string[]> list, string model ) => list.TryGetValue( map, out var ground ) && ground.Contains( model[1..], StringComparer.OrdinalIgnoreCase );

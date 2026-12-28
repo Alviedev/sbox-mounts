@@ -84,13 +84,14 @@ public partial class GameMount
 		var indexed = Index( context, archives, file =>
 		{
 			using var data = OpenArchive( file );
-			return (Own: TextureIndex.Read( data ), Split: ReadCharacterTextures( data, file ), IsEmpty: IsEmptyModel( data ));
+			return (Own: TextureIndex.Read( data ), Split: ReadCharacterTextures( data, file ), IsEmpty: IsEmptyModel( data ), HasPieces: BrokenLoader.Exists( data ));
 		} );
 
 		foreach ( var (file, found) in indexed )
 		{
 			var folder = file[..^TextureArchives.First( x => HasExtension( file, x ) ).Length];
 			if ( found.IsEmpty ) _emptyModels.Add( file );
+			if ( found.HasPieces ) _breaking.Add( folder );
 			foreach ( var texture in found.Own ) AddTexture( context, $"{folder}/{texture.Name}", new ArchiveTextureLoader( file, texture ) );
 			foreach ( var entry in found.Split ) AddTexture( context, $"{folder}/{SplitName( entry )}", new SplitTextureLoader( CharacterTextureFile( file ), entry ) );
 		}
@@ -173,8 +174,25 @@ public partial class GameMount
 				context.Add( ResourceType.Material, path, new MaterialLoader( path ) );
 	}
 
+	/// <summary>Leaves only the objects that break at any blow. Others that have pieces are walls and floors, which scripts bring down.</summary>
+	void ReadFragile( MountContext context )
+	{
+		try
+		{
+			using var data = OpenArchive( TableArchive );
+			var fragile = ObjectParam.ReadFragile( data );
+			_breaking.RemoveWhere( x => !x.StartsWith( "obj/o", StringComparison.OrdinalIgnoreCase ) || !int.TryParse( x.AsSpan( 5 ), out var number ) || !fragile.Contains( number ) );
+		}
+		catch ( Exception e )
+		{
+			_breaking.Clear();
+			context.AddError( $"Objects will not break, as their table cannot be read: {e.Message}" );
+		}
+	}
+
 	void AddModels( MountContext context, string[] files, Names names )
 	{
+		ReadFragile( context );
 		foreach ( var file in files )
 		{
 			if ( ModelArchives.FirstOrDefault( x => HasExtension( file, x ) ) is { } extension )
@@ -186,12 +204,13 @@ public partial class GameMount
 				var isCharacter = character.Length > 1 && source.Equals( $"chr/{character}", StringComparison.OrdinalIgnoreCase );
 				var flags = _emptyModels.Contains( file ) ? ResourceFlags.DeveloperOnly : default;
 				if ( isCharacter && HasFile( CharacterLoader.AnimationsOf( character ) ) ) AddModel( context, source, names.PathOf( source ), new CharacterLoader( character, names.PartsOf( character ) ) { Flags = flags } );
-				else AddModel( context, source, names.PathOf( source ), new ModelLoader( file, [source, SharedParts] ) { Flags = flags } );
+				else AddModel( context, source, names.PathOf( source ), new ModelLoader( file, [source, SharedParts], IsBreaking( source ) ? $"mount://{Ident}/{source}{BrokenLoader.Suffix}.vmdl" : null ) { Flags = flags } );
 
 				if ( source.StartsWith( "obj/", StringComparison.OrdinalIgnoreCase ) )
 				{
 					var fixture = source + ObjectCollisionLoader.Suffix;
 					AddModel( context, fixture, fixture, new ObjectCollisionLoader( file ) { Flags = ResourceFlags.DeveloperOnly } );
+					if ( IsBreaking( source ) ) AddModel( context, source + BrokenLoader.Suffix, source + BrokenLoader.Suffix, new BrokenLoader( file, [source, SharedParts] ) { Flags = ResourceFlags.DeveloperOnly } );
 				}
 			}
 			else if ( HasExtension( file, ".flver.dcx" ) )

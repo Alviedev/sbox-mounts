@@ -5,9 +5,9 @@ class CollisionLoader( string dataFile, Bnd3.Entry entry ) : ResourceLoader<Game
 {
 	protected override object Load()
 	{
-		var (vertices, indices, kinds) = HavokCollision.Read( Host.ReadSplit( dataFile, entry ) );
 		var builder = Model.Builder.WithName( Path );
-		if ( indices.Count == 0 ) return builder.Create();
+		if ( HavokCollision.Read( Host.ReadSplit( dataFile, entry ) ).FirstOrDefault( x => x.Indices.Count > 0 ) is not { } body ) return builder.Create();
+		var (vertices, indices, kinds) = (body.Vertices, body.Indices, body.Kinds);
 
 		// Each triangle has the surface it sounds and splinters like
 		var names = kinds.Select( SurfaceOf ).Distinct().ToList();

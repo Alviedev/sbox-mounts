@@ -96,8 +96,8 @@ static class ModelMeshes
 	}
 }
 
-/// <summary>A model without a skeleton: an object, a weapon, armor or a piece of a map.</summary>
-class ModelLoader( string file, string[] textureFolders ) : ResourceLoader<GameMount>
+/// <summary>A model without a skeleton: an object, a weapon, armor or a piece of a map. It breaks into another one if it has <paramref name="pieces"/>.</summary>
+class ModelLoader( string file, string[] textureFolders, string pieces = null ) : ResourceLoader<GameMount>
 {
 	protected override object Load()
 	{
@@ -105,14 +105,14 @@ class ModelLoader( string file, string[] textureFolders ) : ResourceLoader<GameM
 		if ( GameMount.ReadModel( data ) is not { } model ) return Model.Builder.WithName( Path ).Create();
 
 		// Pieces of maps have their collision in files of their own
-		return Build( Host, Path, model, textureFolders, Flver.IsFlver( data, 0, data.Length ) ? null : data );
+		return Build( Host, Path, model, textureFolders, Flver.IsFlver( data, 0, data.Length ) ? null : data, pieces: pieces );
 	}
 
 	/// <summary>
 	/// Builds a model that does not move by itself, without the optional parts that have no bit in <paramref name="parts"/>. It collides
 	/// as <paramref name="archive"/> says or with a simple hull, or not at all without an archive.
 	/// </summary>
-	internal static Model Build( GameMount host, string path, Flver model, string[] textureFolders, ArchiveData archive, ulong parts = ~0ul )
+	internal static Model Build( GameMount host, string path, Flver model, string[] textureFolders, ArchiveData archive, ulong parts = ~0ul, string pieces = null )
 	{
 		var builder = Model.Builder.WithName( path );
 		var meshes = model.Meshes.Select( x => x.Vertices.Select( y => ModelMeshes.Convert( y, null ) ).ToArray() ).ToArray();
@@ -130,47 +130,57 @@ class ModelLoader( string file, string[] textureFolders ) : ResourceLoader<GameM
 		if ( indices.Count == 0 ) return builder.Create();
 		builder.AddTraceMesh( points, indices );
 		if ( archive is null ) return builder.Create().KeepMaterials();
-		if ( ReadCollision( archive ) is { } shape )
-			foreach ( var patch in Shapes.Patches( shape.Vertices, shape.Indices ) ) builder.AddCollisionHull( Shapes.Hull( patch ) );
-		else builder.AddCollisionHull( Shapes.Hull( points ) );
+		var hulls = ReadCollision( archive ).SelectMany( x => x.Hulls.Concat<IReadOnlyCollection<Vector3>>( Shapes.Patches( x.Vertices, x.Indices ) ) ).ToArray();
+		foreach ( var hull in hulls.Length > 0 ? hulls : [points] ) builder.AddCollisionHull( Shapes.Hull( hull ) );
+		builder.WithMass( Shapes.Weight( hulls.Length > 0 ? hulls : [points] ) );
+		if ( pieces is not null ) BrokenLoader.AddTo( builder, pieces );
 		return builder.Create().KeepMaterials();
 	}
 
 	/// <summary>
-	/// The triangles of objects that are part of a building, like floors that can break. Everything that moves or shatters has
-	/// simple shapes instead, which are not read.
+	/// What is solid about an object. What is part of a building, like floors that can break, has triangles, and everything that moves
+	/// or shatters has simple shapes.
 	/// </summary>
-	internal static (List<Vector3> Vertices, List<int> Indices)? ReadCollision( ArchiveData data )
+	internal static List<HavokCollision.Body> ReadCollision( ArchiveData data )
 	{
 		var file = Bnd3.Read( data ).FirstOrDefault( x => x.Name.EndsWith( ".hkx", StringComparison.OrdinalIgnoreCase ) );
-		if ( file.Name is null ) return null;
+		if ( file.Name is null ) return [];
 
 		try
 		{
-			var (vertices, indices, _) = HavokCollision.Read( data.Slice( file.Offset, file.Size ).ToArray() );
-			return indices.Count > 0 ? (vertices, indices) : null;
+			return HavokCollision.Read( data.Slice( file.Offset, file.Size ).ToArray() );
 		}
 		catch ( Exception e )
 		{
 			Log.Warning( $"No collision for {file.Name}: {e.Message}" );
-			return null;
+			return [];
 		}
 	}
 }
 
 /// <summary>
-/// Every triangle of an object that stands still in a map. Triangles do not collide with other triangles, such as those of the ground,
-/// so the same object is made of solid pieces where it can move.
+/// What is solid of an object that stands still in a map, with every triangle. Triangles do not collide with other triangles, such as those
+/// of the ground, so the same object is made of solid pieces where it can move.
 /// </summary>
 class ObjectCollisionLoader( string file ) : ResourceLoader<GameMount>
 {
 	public const string Suffix = "_collision";
 
+	/// <summary>Doors, gates and lifts are at least this tall. Nothing opens them here, so they would close off most of a map.</summary>
+	const float DoorHeight = 72;
+
 	protected override object Load()
 	{
 		var builder = Model.Builder.WithName( Path );
 		using var data = Host.OpenArchive( file );
-		if ( ModelLoader.ReadCollision( data ) is { } shape ) builder.AddCollisionMesh( shape.Vertices, shape.Indices );
+		var moves = Bnd3.Read( data ).Any( x => x.Name.EndsWith( ".anibnd", StringComparison.OrdinalIgnoreCase ) && !x.Name.EndsWith( "_1.anibnd", StringComparison.OrdinalIgnoreCase ) );
+		foreach ( var body in ModelLoader.ReadCollision( data ) )
+		{
+			if ( body.Indices.Count > 0 ) builder.AddCollisionMesh( body.Vertices, body.Indices );
+			if ( moves && body.Hulls.Count > 0 && BBox.FromPoints( body.Hulls.SelectMany( x => x ) ).Size.z >= DoorHeight ) continue;
+			foreach ( var hull in body.Hulls ) builder.AddCollisionHull( Shapes.Hull( hull ) );
+		}
+
 		return builder.Create();
 	}
 }

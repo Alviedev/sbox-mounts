@@ -18,10 +18,11 @@ public partial class GameMount : BaseGameMount
 
 	public override long? SteamAppId => appId;
 
-	const string MaterialArchive = "mtd/Mtd.mtdbnd.dcx";
+	const string MaterialArchive = "mtd/Mtd.mtdbnd.dcx", TableArchive = "param/GameParam/GameParam.parambnd.dcx";
 
 	readonly HashSet<string> _textures = new( StringComparer.OrdinalIgnoreCase );
 	readonly HashSet<string> _emptyModels = new( StringComparer.OrdinalIgnoreCase );
+	readonly HashSet<string> _breaking = new( StringComparer.OrdinalIgnoreCase );
 	readonly Dictionary<string, string> _models = new( StringComparer.OrdinalIgnoreCase );
 	Dictionary<string, Mtd.Settings> _materials;
 	BaseFileSystem _fileSystem;
@@ -39,6 +40,7 @@ public partial class GameMount : BaseGameMount
 	{
 		_textures.Clear();
 		_emptyModels.Clear();
+		_breaking.Clear();
 		_models.Clear();
 		_materials = null;
 	}
@@ -72,6 +74,9 @@ public partial class GameMount : BaseGameMount
 	/// <summary>Loads the model made from a file, given without its extension, or null if there is none.</summary>
 	internal Model LoadModel( string source ) =>
 		_models.TryGetValue( source, out var path ) ? Model.Load( $"mount://{Ident}/{path}.vmdl" ) : null;
+
+	/// <summary>Whether an object falls to pieces at any blow.</summary>
+	internal bool IsBreaking( string source ) => _breaking.Contains( source );
 
 	internal Texture LoadTexture( string[] folders, string name, string area ) =>
 		FindTexture( folders, name, area ) is { } path ? Texture.Load( $"mount://{Ident}/{path}.vtex", false ) : null;

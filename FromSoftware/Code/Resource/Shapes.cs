@@ -9,18 +9,33 @@ static class Shapes
 	const int Directions = 40;
 	const float Thinnest = 1;
 
+	/// <summary>What a cubic meter weighs, in kilograms. Most things are hollow, or smaller than the boxes around their shapes.</summary>
+	const float Density = 50, Lightest = 0.5f, Heaviest = 200;
+
+	public static float Weight( IEnumerable<IReadOnlyCollection<Vector3>> hulls )
+	{
+		var volume = 0f;
+		foreach ( var hull in hulls.Where( x => x.Count > 0 ) )
+		{
+			var size = BBox.FromPoints( hull ).Size / Space.Scale;
+			volume += size.x * size.y * size.z;
+		}
+
+		return (volume * Density).Clamp( Lightest, Heaviest );
+	}
+
+	/// <summary>Points that are spread evenly around a ball.</summary>
+	public static IEnumerable<Vector3> Ball => Enumerable.Range( 0, Directions ).Select( i =>
+	{
+		var height = 1 - (i + 0.5f) * 2 / Directions;
+		var (sin, cos) = MathF.SinCos( i * MathF.PI * (3 - MathF.Sqrt( 5 )) );
+		return new Vector3( new Vector2( cos, sin ) * MathF.Sqrt( 1 - height * height ), height );
+	} );
+
 	/// <summary>The outermost points in all directions.</summary>
 	public static List<Vector3> Hull( IReadOnlyCollection<Vector3> points )
 	{
-		var found = new HashSet<Vector3>();
-		for ( var i = 0; i < Directions; i++ )
-		{
-			// Evenly around a ball
-			var height = 1 - (i + 0.5f) * 2 / Directions;
-			var (sin, cos) = MathF.SinCos( i * MathF.PI * (3 - MathF.Sqrt( 5 )) );
-			var way = new Vector3( new Vector2( cos, sin ) * MathF.Sqrt( 1 - height * height ), height );
-			found.Add( points.MaxBy( x => x.Dot( way ) ) );
-		}
+		var found = Ball.Select( way => points.MaxBy( x => x.Dot( way ) ) ).ToHashSet();
 
 		// Capes and blades are flat, and a hull must not be
 		var size = BBox.FromPoints( found ).Size;

@@ -34,10 +34,13 @@ static class Msb
 	/// <summary>A light that does not move, and its row in the table of lamps.</summary>
 	public readonly record struct Lamp( int Row, Numerics.Vector3 Position );
 
-	/// <summary>Everything that is read from a map.</summary>
-	public readonly record struct Contents( List<Part> Parts, List<Capture> Captures, List<Lamp> Lamps );
+	/// <summary>An effect like fire or fog, and its number.</summary>
+	public readonly record struct Effect( int Number, Numerics.Vector3 Position );
 
-	const int LampEvent = 0, CaptureEvent = 11;
+	/// <summary>Everything that is read from a map.</summary>
+	public readonly record struct Contents( List<Part> Parts, List<Capture> Captures, List<Lamp> Lamps, List<Effect> Effects );
+
+	const int LampEvent = 0, EffectEvent = 2, CaptureEvent = 11;
 
 	public static Contents Read( ArchiveData data )
 	{
@@ -67,20 +70,22 @@ static class Msb
 			if ( section == 0 ) break;
 		}
 
-		return new( parts, ReadCaptures( data, events, points ), ReadLamps( data, events, points ) );
+		return new( parts, ReadCaptures( data, events, points ), [.. ReadPlaced( data, events, points, LampEvent ).Select( x => new Lamp( x.Number, x.Position ) )],
+			[.. ReadPlaced( data, events, points, EffectEvent ).Select( x => new Effect( x.Number, x.Position ) )] );
 	}
 
-	static List<Lamp> ReadLamps( ArchiveData data, long[] events, long[] points )
+	/// <summary>Events of one type that start with a number, and where they are.</summary>
+	static List<(int Number, Numerics.Vector3 Position)> ReadPlaced( ArchiveData data, long[] events, long[] points, int type )
 	{
-		var lamps = new List<Lamp>();
+		var placed = new List<(int, Numerics.Vector3)>();
 		foreach ( var entry in events )
 		{
-			if ( data.Int32( entry + 0x08 ) != LampEvent ) continue;
+			if ( data.Int32( entry + 0x08 ) != type ) continue;
 			var point = data.Int32( entry + data.UInt32( entry + 0x10 ) + 0x04 );
-			if ( (uint)point < (uint)points.Length ) lamps.Add( new Lamp( data.Int32( entry + data.UInt32( entry + 0x14 ) ), data.Vector3( points[point] + 0x10 ) ) );
+			if ( (uint)point < (uint)points.Length ) placed.Add( (data.Int32( entry + data.UInt32( entry + 0x14 ) ), data.Vector3( points[point] + 0x10 )) );
 		}
 
-		return lamps;
+		return placed;
 	}
 
 	static List<Capture> ReadCaptures( ArchiveData data, long[] events, long[] points )

@@ -31,12 +31,17 @@ public sealed class MapPiece : Component
 {
 	[Property] public string Groups { get; set; }
 
+	/// <summary>Where the map has it. Once it was moved from there, it is seen from everywhere.</summary>
+	[Property] public Vector3 Place { get; set; }
+
+	const float Moved = 8;
+
 	DrawGroups? groups;
 
 	internal void Show( DrawGroups seen )
 	{
 		groups ??= DrawGroups.Parse( Groups );
-		if ( GetComponent<ModelRenderer>()?.SceneObject is { } drawn ) drawn.RenderingEnabled = seen.Shares( groups.Value );
+		if ( GetComponent<ModelRenderer>()?.SceneObject is { } drawn ) drawn.RenderingEnabled = seen.Shares( groups.Value ) || !WorldPosition.AlmostEqual( Place, Moved );
 	}
 }
 

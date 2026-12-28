@@ -165,6 +165,18 @@ public sealed class PartLighting : Component, Component.ExecuteInEditor
 		if ( !IsObject ) return;
 		renderer.Attributes.Set( "DsrUnbaked", Lift );
 		renderer.Attributes.Set( "DsrShadowStrength", ObjectShadow );
+		if ( GetComponent<Prop>() is { } prop ) prop.OnGibsCreated = LightPieces;
+	}
+
+	/// <summary>What is left of it lies in the same light.</summary>
+	void LightPieces( List<Gib> pieces )
+	{
+		foreach ( var piece in pieces )
+		{
+			var lighting = piece.AddComponent<PartLighting>( false );
+			(lighting.Light, lighting.IsObject) = (Light, true);
+			lighting.Enabled = true;
+		}
 	}
 }
 
