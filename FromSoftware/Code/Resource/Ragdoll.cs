@@ -10,9 +10,13 @@ static class Ragdoll
 {
 	/// <summary>
 	/// A body from one bone to the next, hanging off another. <paramref name="Width"/> is relative to its length, and
-	/// <paramref name="Swing"/> and <paramref name="Twist"/> are how far it bends and turns, in degrees.
+	/// <paramref name="Swing"/> and <paramref name="Twist"/> are how far it bends and turns, in degrees. The middle of that is
+	/// <paramref name="Rest"/> away from how it stands. What only <paramref name="Folds"/> does so towards there, like a knee.
 	/// </summary>
-	readonly record struct Limb( string Bone, string End, string Parent, float Mass, float Width, float Swing, float Twist );
+	readonly record struct Limb( string Bone, string End, string Parent, float Mass, float Width, float Swing, float Twist, Vector3 Rest = default, Vector3 Folds = default );
+
+	/// <summary>How far knees and elbows go beyond being straight.</summary>
+	const float Straight = 3;
 
 	static IEnumerable<Limb> Limbs
 	{
@@ -23,10 +27,10 @@ static class Ragdoll
 			yield return new( "Head", null, "Spine1", 5, 0, 35, 40 );
 			foreach ( var side in new[] { "L_", "R_" } )
 			{
-				yield return new( $"{side}Thigh", $"{side}Calf", "Pelvis", 9, 0.15f, 70, 20 );
-				yield return new( $"{side}Calf", $"{side}Foot", $"{side}Thigh", 5, 0.12f, 75, 10 );
-				yield return new( $"{side}UpperArm", $"{side}Forearm", "Spine1", 3, 0.16f, 80, 30 );
-				yield return new( $"{side}Forearm", $"{side}Hand", $"{side}UpperArm", 2, 0.14f, 75, 30 );
+				yield return new( $"{side}Thigh", $"{side}Calf", "Pelvis", 9, 0.15f, 55, 15, Rest: Vector3.Forward * 0.7f );
+				yield return new( $"{side}Calf", $"{side}Foot", $"{side}Thigh", 5, 0.12f, 130, 0, Folds: Vector3.Backward );
+				yield return new( $"{side}UpperArm", $"{side}Forearm", "Spine1", 3, 0.16f, 75, 30, Rest: Vector3.Forward * 0.5f + Vector3.Down * 0.4f );
+				yield return new( $"{side}Forearm", $"{side}Hand", $"{side}UpperArm", 2, 0.14f, 135, 0, Folds: Vector3.Forward );
 			}
 		}
 	}
@@ -45,6 +49,18 @@ static class Ragdoll
 			return;
 		}
 
+		// The spine often hangs from the root like the pelvis does. All of it has to fall, not only the end that the arms are on
+		var trunk = Find( "Spine1" );
+		while ( skeleton.Parents[trunk] is >= 0 and var up && !IsOn( Find( "Pelvis" ), up ) ) trunk = up;
+
+		// Wheels and cloth can hang from the root as well, and would stay in the air
+		var bodies = limbs.Select( x => BodyOf( x.Bone ) ).ToArray();
+		if ( Shapes.UsedBones( meshes ).Any( x => x < rest.Length && !bodies.Any( y => IsOn( x, y ) ) ) )
+		{
+			AddShaped( builder, skeleton, rest, meshes );
+			return;
+		}
+
 		// Giants weigh more than people do
 		var size = MathF.Max( 1, rest[Find( "Head" )].Position.z / UsualHead );
 		var weight = MathF.Min( HeaviestMass / limbs.Sum( x => x.Mass ), size * size );
@@ -52,7 +68,8 @@ static class Ragdoll
 		for ( var i = 0; i < limbs.Length; i++ )
 		{
 			var limb = limbs[i];
-			var pose = rest[Find( limb.Bone )];
+			var bone = BodyOf( limb.Bone );
+			var pose = rest[bone];
 			var end = limb.End is null ? pose.Position + Vector3.Up * headSize : rest[Find( limb.End )].Position;
 			var length = pose.Position.Distance( end );
 			var radius = MathF.Max( 1, limb.End is null ? headSize : length * limb.Width );
@@ -60,21 +77,40 @@ static class Ragdoll
 			// The round ends of a capsule stick out, so its middle is shorter than the bone
 			var to = pose.PointToLocal( end );
 			var inset = to.Normal * MathF.Min( radius, length * 0.45f );
-			var body = builder.AddBody( limb.Mass * weight, boneName: skeleton.Names[Find( limb.Bone )] ).SetBindPose( pose ).SetDamping( 0.2f, 1.5f );
+			var body = builder.AddBody( limb.Mass * weight, boneName: skeleton.Names[bone] ).SetBindPose( pose ).SetDamping( 0.2f, 1.5f );
 			if ( limb.End is null ) body.AddSphere( new Sphere( to, radius ) );
 			else body.AddCapsule( new Capsule( inset, to - inset, radius ) );
 
 			if ( limb.Parent is null ) continue;
 			var parent = Array.FindIndex( limbs, x => x.Bone == limb.Parent );
 
+			var before = rest[BodyOf( limb.Parent )];
+			if ( limb.Folds != Vector3.Zero )
+			{
+				// Hinges turn about their Z axis, and count the other way around
+				var along = (end - pose.Position).Normal;
+				var hinge = new Transform( pose.Position, Rotation.LookAt( along, along.Cross( limb.Folds ).Normal ) );
+				builder.AddHingeJoint( i, parent, pose.ToLocal( hinge ), before.ToLocal( hinge ), false ).WithTwistLimit( -limb.Swing, Straight );
+				continue;
+			}
+
 			// Joints twist about their Z axis, which is along the limb
 			var side = MathF.Abs( to.Normal.x ) < 0.9f ? Vector3.Forward : Vector3.Left;
 			var joint = new Transform( Vector3.Zero, Rotation.LookAt( to.Normal.Cross( side ).Normal, to.Normal ) );
-			builder.AddBallJoint( i, parent, joint, rest[Find( limb.Parent )].ToLocal( pose.ToWorld( joint ) ), false )
-				.WithSwingLimit( limb.Swing ).WithTwistLimit( -limb.Twist, limb.Twist );
+			var middle = pose.ToWorld( joint );
+			if ( limb.Rest != Vector3.Zero ) middle.Rotation = Rotation.FromToRotation( middle.Rotation.Up, (middle.Rotation.Up + limb.Rest).Normal ) * middle.Rotation;
+			builder.AddBallJoint( i, parent, joint, before.ToLocal( middle ), false ).WithSwingLimit( limb.Swing ).WithTwistLimit( -limb.Twist, limb.Twist );
 		}
 
 		builder.WithMass( limbs.Sum( x => x.Mass ) * weight );
+
+		int BodyOf( string bone ) => bone == "Spine1" ? trunk : Find( bone );
+
+		bool IsOn( int bone, int other )
+		{
+			while ( bone >= 0 && bone != other ) bone = skeleton.Parents[bone];
+			return bone >= 0;
+		}
 
 		// L_Thigh for some, and L Thigh for others
 		int Find( string bone ) => Array.FindIndex( skeleton.Names, x => x.Replace( ' ', '_' ) == bone );
@@ -159,9 +195,12 @@ static class Ragdoll
 		var tallness = BBox.FromPoints( all ).Size.z / 72;
 		var mass = MathF.Min( HeaviestMass, UsualMass * MathF.Max( 0.05f, tallness * tallness ) );
 		var volume = parts.Sum( x => x.Volume );
+
+		// The long tails of the largest would whip about for a long time
+		var calm = (tallness / 2).Clamp( 1, 3.5f );
 		foreach ( var part in parts )
 		{
-			var body = builder.AddBody( MathF.Max( 0.5f, mass * part.Volume / volume ), boneName: skeleton.Names[part.Bone] ).SetBindPose( rest[part.Bone] ).SetDamping( 0.2f, 1.5f );
+			var body = builder.AddBody( MathF.Max( 0.5f, mass * part.Volume / volume ), boneName: skeleton.Names[part.Bone] ).SetBindPose( rest[part.Bone] ).SetDamping( 0.2f * calm, 1.5f * calm );
 			if ( part.From.Distance( part.To ) < 0.5f ) body.AddSphere( new Sphere( (part.From + part.To) / 2, part.Radius ) );
 			else body.AddCapsule( new Capsule( part.From, part.To, part.Radius ) );
 		}

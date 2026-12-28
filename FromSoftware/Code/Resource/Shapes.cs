@@ -65,6 +65,22 @@ static class Shapes
 		}
 	}
 
+	/// <summary>The bones that anything of a model follows, however little.</summary>
+	public static HashSet<int> UsedBones( IEnumerable<ModelVertex[]> meshes )
+	{
+		var used = new HashSet<int>();
+		foreach ( var vertex in meshes.SelectMany( x => x ) )
+		{
+			var (bones, weights) = (vertex.BlendIndices, vertex.BlendWeights);
+			if ( weights.r > 0 ) used.Add( bones.r );
+			if ( weights.g > 0 ) used.Add( bones.g );
+			if ( weights.b > 0 ) used.Add( bones.b );
+			if ( weights.a > 0 ) used.Add( bones.a );
+		}
+
+		return used;
+	}
+
 	/// <summary>What of a model follows each bone most, where it is at rest.</summary>
 	public static List<Vector3>[] PointsOf( int count, IEnumerable<ModelVertex[]> meshes )
 	{
