@@ -10,13 +10,21 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 	/// <summary>The maps there are, by the names of their files.</summary>
 	public static readonly Dictionary<string, string> Maps = new()
 	{
+		["m10_00_00_00"] = "The Depths",
 		["m10_01_00_00"] = "Undead Burg",
 		["m10_02_00_00"] = "Firelink Shrine",
+		["m11_00_00_00"] = "Painted World of Ariamis",
 		["m12_00_00_01"] = "Darkroot Garden",
+		["m12_01_00_00"] = "Royal Wood and Oolacile",
 		["m13_00_00_00"] = "The Catacombs",
+		["m13_01_00_00"] = "Tomb of the Giants",
+		["m13_02_00_00"] = "Great Hollow and Ash Lake",
 		["m14_00_00_00"] = "Blighttown",
+		["m14_01_00_00"] = "Demon Ruins and Lost Izalith",
 		["m15_00_00_00"] = "Sen's Fortress",
 		["m15_01_00_00"] = "Anor Londo",
+		["m16_00_00_00"] = "New Londo Ruins",
+		["m17_00_00_00"] = "The Duke's Archives",
 		["m18_00_00_00"] = "Kiln of the First Flame",
 		["m18_01_00_00"] = "Undead Asylum"
 	};
@@ -27,11 +35,19 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 	/// </summary>
 	static readonly Dictionary<string, string[]> DetailedGround = new()
 	{
+		["m10_00_00_00"] = ["0004B0", "0011B0", "0026B0", "0058B0", "0072B0", "0075B0", "0076B0", "0077B0", "0078B0"],
 		["m10_01_00_00"] = ["1001B1", "1014B1", "1054B1", "1057B1", "1098B1", "1108B1", "1112B1", "1115B1", "1121B1", "1124B1", "1125B1"],
 		["m10_02_00_00"] = ["0017B2", "0018B2", "0120B2", "0121B2"],
+		["m11_00_00_00"] = ["0035B0", "0041B0", "2037B0"],
 		["m12_00_00_01"] = ["0000B0", "0009B0", "0018B0", "0034B0", "0060B0", "0069B0", "0082B0", "0084B0", "0085B0", "0118B0", "0119B0"],
+		["m12_01_00_00"] = ["0018B1", "0026B1", "0099B1", "1112B1", "2002B1", "2003B1", "2005B1", "2006B1", "2101B1", "2108B1", "3095B1"],
+		["m13_01_00_00"] = ["0000B1", "0029B1"],
+		["m13_02_00_00"] = ["0110B2"],
 		["m14_00_00_00"] = ["0032B0", "0801B0", "0802B0"],
+		["m14_01_00_00"] = ["0007B1", "2903B1", "2904B1"],
 		["m15_01_00_00"] = ["0001B1", "0025B1", "0027B1", "0041B1", "0042B1", "0116B1"],
+		["m16_00_00_00"] = ["0024B0", "0041B0", "0100B0"],
+		["m17_00_00_00"] = ["0005B0", "0015B0", "0022B0", "0023B0", "0024B0", "0032B0", "0034B0", "0041B0", "0044B0", "0045B0", "0049B0", "0057B0", "0058B0", "0090B0", "0093B0", "0101B0", "0103B0", "0124B0"],
 		["m18_00_00_00"] = ["0001B0", "0002B0", "0004B0", "0005B0", "0008B0", "0011B0", "0014B0", "0015B0", "0022B0"]
 	};
 
@@ -41,18 +57,23 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 	/// </summary>
 	static readonly Dictionary<string, string[]> MendedGround = new()
 	{
+		["m10_00_00_00"] = ["0011B0", "0026B0", "0075B0", "0076B0", "0077B0"],
 		["m10_01_00_00"] = ["1057B1", "1115B1", "1121B1", "1125B1"],
 		["m10_02_00_00"] = ["0120B2", "0121B2"],
+		["m11_00_00_00"] = ["0035B0"],
 		["m12_00_00_01"] = ["0009B0", "0018B0", "0034B0"],
+		["m12_01_00_00"] = ["2101B1", "3095B1"],
+		["m14_01_00_00"] = ["2903B1", "2904B1"],
 		["m15_01_00_00"] = ["0025B1", "0027B1"],
+		["m17_00_00_00"] = ["0022B0", "0023B0", "0032B0", "0101B0", "0103B0", "0124B0"],
 		["m18_00_00_00"] = ["0014B0", "0015B0"]
 	};
 
 	/// <summary>
-	/// Where to start instead of the usual place, by the number that scripts know it by. Blighttown's is in the door to the Depths, with
-	/// nothing behind it, so there one starts at the bonfire of Quelaag's Domain.
+	/// Where to start instead of the usual place, by the number that scripts know it by. Blighttown and the Tomb of the Giants begin in
+	/// the door to the map before, with nothing behind it, so there one starts at a bonfire.
 	/// </summary>
-	static readonly Dictionary<string, int> Starts = new() { ["m14_00_00_00"] = 1400980 };
+	static readonly Dictionary<string, int> Starts = new() { ["m13_01_00_00"] = 1310970, ["m14_00_00_00"] = 1400980 };
 
 	/// <summary>In the Undead Asylum: the floor, wall and boulder that break, while they do and afterwards.</summary>
 	static readonly HashSet<int> LaterObjects = [1811201, 1811202, 1811211, 1811212, 1811216, 1811217];
@@ -211,11 +232,15 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		return collider;
 	}
 
+	/// <summary>Ground can be exactly where people die, as in the Tomb of the Giants. They would stand on it unharmed.</summary>
+	const float KillHeight = 10;
+
 	/// <summary>Where someone who falls too far dies.</summary>
 	void AddKillZone( GameObject parent, Msb.Part part, string source )
 	{
 		if ( Host.LoadModel( source ) is not { IsError: false } model ) return;
 		var go = Place( parent, part );
+		go.WorldPosition += Vector3.Up * KillHeight;
 		AddCollider( go, model ).IsTrigger = true;
 		var hurt = go.AddComponent<TriggerHurt>();
 		(hurt.Damage, hurt.Rate) = (10000, 0.1f);
