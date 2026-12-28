@@ -17,8 +17,8 @@ public partial class GameMount
 		".mtdbnd.dcx", ".ffxbnd.dcx", ".remobnd.dcx", ".fgbnd", ".ccm.dcx"
 	];
 
-	/// <summary>Skin textures, which armor shares instead of having its own copy.</summary>
-	const string SharedParts = "parts/Common_Body";
+	/// <summary>Skin textures, which armor shares instead of having its own copy, and those of ghosts.</summary>
+	const string SharedParts = "parts/Common_Body", GhostParts = "parts/Common_Ghost";
 
 	protected override Task Mount( MountContext context )
 	{

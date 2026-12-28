@@ -84,8 +84,13 @@ public partial class GameMount : BaseGameMount
 		foreach ( var folder in folders )
 			if ( Find( folder ) is { } texture ) return texture;
 
-		// Variations of a character share its skin, which is named after another character: c2509
-		if ( name.Length >= 5 && name[0] is 'c' or 'C' && Find( $"chr/{name[..5]}" ) is { } skin ) return skin;
+		// Variations of a character share its skin, which is named after another character: c2509. Objects do so as well: o3320
+		var others = name.Length < 5 ? null : name[0] is 'c' or 'C' ? "chr" : name[0] is 'o' or 'O' ? "obj" : null;
+		if ( others is not null && Find( $"{others}/{name[..5]}" ) is { } shared ) return shared;
+
+		// Ghosts and some bodies use what is there for equipment
+		if ( Find( GhostParts ) is { } ghost ) return ghost;
+		if ( Find( SharedParts ) is { } body ) return body;
 
 		// Objects also use textures of the area they were made for, which start with its name: m10_wall
 		if ( area is not null && FindInArea( area ) is { } filed ) return filed;
