@@ -1,4 +1,5 @@
 using System;
+using Sandbox.Volumes;
 using Numerics = System.Numerics;
 
 namespace FromSoftware;
@@ -11,7 +12,11 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 	{
 		["m10_01_00_00"] = "Undead Burg",
 		["m10_02_00_00"] = "Firelink Shrine",
+		["m12_00_00_01"] = "Darkroot Garden",
+		["m13_00_00_00"] = "The Catacombs",
+		["m14_00_00_00"] = "Blighttown",
 		["m15_00_00_00"] = "Sen's Fortress",
+		["m15_01_00_00"] = "Anor Londo",
 		["m18_00_00_00"] = "Kiln of the First Flame",
 		["m18_01_00_00"] = "Undead Asylum"
 	};
@@ -24,6 +29,9 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 	{
 		["m10_01_00_00"] = ["1001B1", "1014B1", "1054B1", "1057B1", "1098B1", "1108B1", "1112B1", "1115B1", "1121B1", "1124B1", "1125B1"],
 		["m10_02_00_00"] = ["0017B2", "0018B2", "0120B2", "0121B2"],
+		["m12_00_00_01"] = ["0000B0", "0009B0", "0018B0", "0034B0", "0060B0", "0069B0", "0082B0", "0084B0", "0085B0", "0118B0", "0119B0"],
+		["m14_00_00_00"] = ["0032B0", "0801B0", "0802B0"],
+		["m15_01_00_00"] = ["0001B1", "0025B1", "0027B1", "0041B1", "0042B1", "0116B1"],
 		["m18_00_00_00"] = ["0001B0", "0002B0", "0004B0", "0005B0", "0008B0", "0011B0", "0014B0", "0015B0", "0022B0"]
 	};
 
@@ -35,8 +43,16 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 	{
 		["m10_01_00_00"] = ["1057B1", "1115B1", "1121B1", "1125B1"],
 		["m10_02_00_00"] = ["0120B2", "0121B2"],
+		["m12_00_00_01"] = ["0009B0", "0018B0", "0034B0"],
+		["m15_01_00_00"] = ["0025B1", "0027B1"],
 		["m18_00_00_00"] = ["0014B0", "0015B0"]
 	};
+
+	/// <summary>
+	/// Where to start instead of the usual place, by the number that scripts know it by. Blighttown's is in the door to the Depths, with
+	/// nothing behind it, so there one starts at the bonfire of Quelaag's Domain.
+	/// </summary>
+	static readonly Dictionary<string, int> Starts = new() { ["m14_00_00_00"] = 1400980 };
 
 	/// <summary>In the Undead Asylum: the floor, wall and boulder that break, while they do and afterwards.</summary>
 	static readonly HashSet<int> LaterObjects = [1811201, 1811202, 1811211, 1811212, 1811216, 1811217];
@@ -85,7 +101,9 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		}
 
 		AddMissingSky( world );
-		var start = contents.Parts.FirstOrDefault( x => x.Type == Msb.PartType.Player ).Transform.WithScale( 1 );
+		var starts = contents.Parts.Where( x => x.Type == Msb.PartType.Player ).ToArray();
+		var chosen = Starts.TryGetValue( map, out var entity ) ? Array.FindIndex( starts, x => x.Entity == entity ) : 0;
+		var start = starts.ElementAtOrDefault( Math.Max( 0, chosen ) ).Transform.WithScale( 1 );
 		new GameObject( true, "spawn" ) { Parent = root, WorldTransform = start }.AddComponent<SpawnPoint>();
 		AddLight( root, contents.Captures, start.Position );
 		foreach ( var lamp in contents.Lamps ) AddLamp( root, lamp );
@@ -261,6 +279,13 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		probe.AddComponent<LateReflections>();
 
 		if ( settings is null ) return;
+
+		// The surfaces have the game's own tone mapping already. That of the camera on top of it would leave dark rooms black
+		var view = new GameObject( true, "view" ) { Parent = root };
+		view.AddComponent<PostProcessVolume>().SceneVolume = new SceneVolume { Type = SceneVolume.VolumeTypes.Infinite };
+		var tones = view.AddComponent<Tonemapping>();
+		(tones.Mode, tones.AutoExposureEnabled) = (Tonemapping.TonemappingMode.Linear, false);
+
 		var lighting = new GameObject( true, "lighting" ) { Parent = root, WorldPosition = center }.AddComponent<MapLighting>();
 		(lighting.Area, lighting.Surface) = (area.Value, surface.Value);
 		foreach ( var (index, capture) in captures.Index() )
