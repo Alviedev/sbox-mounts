@@ -21,8 +21,8 @@ static class Mtd
 	/// </summary>
 	public readonly record struct Settings( Vector3 Diffuse, Vector3 Metal, Vector2 Drift, int Blend, bool HasSpecularColors, Vector2 Edge, WaterLook? Water, SnowLook? Snow );
 
-	/// <summary>The ways to blend: parts are cut out, mixed with what is behind, or added to it. All else covers it.</summary>
-	public const int Cut = 1, Mix = 2, Add = 4;
+	/// <summary>The ways to blend: parts are cut out, mixed with what is behind, added to it or taken away from it, as stains are. All else covers it.</summary>
+	public const int Cut = 1, Mix = 2, Add = 4, Subtract = 5;
 
 	/// <summary>Set for some skies, next to how they blend.</summary>
 	const int SkyBlend = 32;

@@ -124,11 +124,14 @@ static class CharacterRig
 	/// <summary>Reads the skeleton of an archive of animations, and finds those by their names.</summary>
 	public static (HavokSkeleton Skeleton, Dictionary<string, Bnd3.Entry> Clips) ReadFiles( ArchiveData archive )
 	{
-		var files = Bnd3.Read( archive ).Where( x => x.Name.EndsWith( ".hkx", StringComparison.OrdinalIgnoreCase ) )
-			.DistinctBy( NameOf ).ToDictionary( NameOf, StringComparer.OrdinalIgnoreCase );
+		var files = ReadClips( archive );
 		if ( !files.Remove( "skeleton", out var frame ) ) throw new InvalidDataException( "It is missing" );
 		return (HavokSkeleton.Read( archive.Slice( frame.Offset, frame.Size ).ToArray() ), files);
 	}
+
+	/// <summary>Finds the animations of an archive by their names.</summary>
+	public static Dictionary<string, Bnd3.Entry> ReadClips( ArchiveData archive ) => Bnd3.Read( archive ).Where( x => x.Name.EndsWith( ".hkx", StringComparison.OrdinalIgnoreCase ) )
+		.DistinctBy( NameOf ).ToDictionary( NameOf, StringComparer.OrdinalIgnoreCase );
 
 	static string NameOf( Bnd3.Entry entry ) => System.IO.Path.GetFileNameWithoutExtension( entry.Name[(entry.Name.LastIndexOf( '\\' ) + 1)..] ).ToLowerInvariant();
 

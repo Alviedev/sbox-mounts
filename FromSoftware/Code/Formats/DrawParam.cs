@@ -12,6 +12,15 @@ sealed class DrawParam
 
 	static readonly string[] Tables = ["LightBank", "FogBank", "LightScatteringBank", "ToneMapBank", "ToneCorrectBank", "ShadowBank", "PointLightBank"];
 
+	/// <summary>The light of characters, which not every area has.</summary>
+	const string CharacterLight = "s_LightBank";
+
+	/// <summary>
+	/// How much of their own, much brighter light characters get. The rest is that of the map: with all of it they look pale and
+	/// stand out, and with none metal is black in the shade.
+	/// </summary>
+	const float CharacterShare = 0.35f;
+
 	/// <summary>The most bytes a row of any of the tables has.</summary>
 	const int RowSize = 92;
 
@@ -27,7 +36,11 @@ sealed class DrawParam
 			if ( name.Contains( "_1_" ) ) continue;
 
 			// A second version of the light, which starts with s, is for characters
-			if ( name.StartsWith( 's' ) ) continue;
+			if ( name.StartsWith( 's' ) )
+			{
+				if ( table != "LightBank" ) continue;
+				table = CharacterLight;
+			}
 
 			var rows = result._tables[table] = [];
 			int count = data.UInt16( file.Offset + 0x0A );
@@ -118,6 +131,19 @@ sealed class DrawParam
 		};
 	}
 
+	/// <summary>What characters look like that stand on a part of a map that uses these rows.</summary>
+	public SurfaceLight OnCharacters( PartLight rows, int block )
+	{
+		var map = Surface( rows, block );
+		return _tables.TryGetValue( CharacterLight, out var table ) && table.TryGetValue( rows.Light, out var own ) ? map.Towards( map with
+		{
+			EnvironmentDiffuse = Light( own, 64 ),
+			EnvironmentSpecular = Light( own, 72 ),
+			SkyAmbient = Light( own, 36 ) * AmbientStrength,
+			GroundAmbient = Light( own, 44 ) * AmbientStrength
+		}, CharacterShare ) : map;
+	}
+
 	/// <summary>How a lamp shines, or null if it does not.</summary>
 	public LampLight? Lamp( int row )
 	{
@@ -202,6 +228,15 @@ public struct SurfaceLight
 		attributes.Set( "DsrScatterMie", Mie );
 		attributes.Set( "DsrReflectance", Reflectance );
 	}
+
+	/// <summary>Part of the way to another, whose air it is in from the start.</summary>
+	public readonly SurfaceLight Towards( SurfaceLight other, float amount ) => other with
+	{
+		EnvironmentDiffuse = Vector3.Lerp( EnvironmentDiffuse, other.EnvironmentDiffuse, amount ),
+		EnvironmentSpecular = Vector3.Lerp( EnvironmentSpecular, other.EnvironmentSpecular, amount ),
+		SkyAmbient = Vector3.Lerp( SkyAmbient, other.SkyAmbient, amount ),
+		GroundAmbient = Vector3.Lerp( GroundAmbient, other.GroundAmbient, amount )
+	};
 
 	/// <summary>
 	/// With some light from everywhere, which objects have little of. The surroundings are black on one side in many rooms,

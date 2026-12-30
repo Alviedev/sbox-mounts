@@ -14,6 +14,7 @@ sealed class MaterialLibrary( GameMount host, string modelPath, string[] texture
 	// Stand-ins for textures a material lacks. Material maps hold roughness, metalness and reflectance.
 	internal static readonly Texture FlatNormal = Solid( 128, 128, 255, 255 );
 	internal static readonly Texture Rough = Solid( 215, 0, 8, 255 );
+	static readonly Texture UsualSkin = Solid( 128, 128, 128, 255 );
 	static readonly Texture Smooth = Solid( 25, 0, 8, 255 );
 	static readonly Texture Water = Solid( 38, 52, 50, 170 );
 
@@ -40,6 +41,10 @@ sealed class MaterialLibrary( GameMount host, string modelPath, string[] texture
 	Material Create( Flver.Material source, string path, bool twoSided )
 	{
 		var material = Material.Create( path, Shader );
+
+		// Whoever shows the model can hide optional parts by their numbers, with the attribute DsrHiddenParts: a bit for each, 16 in
+		// every number of it. The engine has body groups for this, but they do nothing in models made while the game runs
+		material.Set( "g_flPart", (float)ModelMeshes.PartOf( source.Name ) );
 		bool Is( string part ) => MaterialLibrary.Is( source, part );
 
 		var settings = host.FindMaterial( source.Shader );
@@ -48,6 +53,7 @@ sealed class MaterialLibrary( GameMount host, string modelPath, string[] texture
 		var blend = settings?.Blend ?? (Is( "_Edge" ) ? Mtd.Cut : Is( "_Add" ) ? Mtd.Add : Is( "_Alp" ) ? Mtd.Mix : 0);
 		if ( blend == Mtd.Cut ) material.SetFeature( "F_ALPHA_TEST", 1 );
 		else if ( blend == Mtd.Add ) material.SetFeature( "F_ADDITIVE_BLEND", 1 );
+		else if ( blend == Mtd.Subtract ) material.SetFeature( "F_SUBTRACT", 1 );
 		else if ( blend == Mtd.Mix || water ) material.SetFeature( "F_TRANSLUCENT", 1 );
 
 		if ( twoSided ) material.SetFeature( "F_RENDER_BACKFACES", 1 );
@@ -64,6 +70,11 @@ sealed class MaterialLibrary( GameMount host, string modelPath, string[] texture
 		material.Set( "g_tNormal2", Find( source, "g_Bumpmap_2" ) ?? FlatNormal );
 		material.Set( "g_tMaterial2", Find( source, "g_Specular_2" ) ?? Rough );
 		material.Set( "g_flLayers", second is not null ? 2f : 1f );
+		if ( face )
+		{
+			material.Set( "g_flFace", 1f );
+			material.Set( "g_tColor2", UsualSkin );
+		}
 
 		if ( Find( source, "g_Lightmap" ) is { } baked )
 		{

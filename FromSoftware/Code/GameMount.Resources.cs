@@ -14,7 +14,7 @@ public partial class GameMount
 	static readonly string[] RawFiles =
 	[
 		.. ModelArchives, ".anibnd.dcx", ".parambnd.dcx", ".msgbnd.dcx", ".emevd.dcx", ".luabnd.dcx", ".talkesdbnd.dcx", ".msb",
-		".mtdbnd.dcx", ".ffxbnd.dcx", ".remobnd.dcx", ".fgbnd", ".ccm.dcx"
+		".mtdbnd.dcx", ".ffxbnd.dcx", ".remobnd.dcx", ".fgbnd", ".ccm.dcx", ".fev"
 	];
 
 	/// <summary>Skin textures, which armor shares instead of having its own copy, and those of ghosts.</summary>
@@ -229,11 +229,18 @@ public partial class GameMount
 				if ( isCharacter && HasFile( CharacterLoader.AnimationsOf( character ) ) ) AddModel( context, source, names.PathOf( source ), new CharacterLoader( character, names.PartsOf( character ) ) { Flags = flags } );
 				else AddModel( context, source, names.PathOf( source ), new ModelLoader( file, [source, SharedParts], IsBreaking( source ) ? $"mount://{Ident}/{source}{BrokenLoader.Suffix}.vmdl" : null ) { Flags = flags } );
 
+				// Maps know characters by the number of their file, and which of the optional parts someone has
+				if ( isCharacter && HasFile( CharacterLoader.AnimationsOf( character ) ) ) AddModel( context, source + "_body", source + "_body", new CharacterLoader( character, ~0ul ) { Flags = ResourceFlags.DeveloperOnly } );
+				if ( WornLoader.IsWorn( source ) ) AddModel( context, source + WornLoader.Suffix, source + WornLoader.Suffix, new WornLoader( file, [source, SharedParts, "facegen/FaceGen"] ) { Flags = ResourceFlags.DeveloperOnly } );
+
+				// Tables know weapons by the number of their file, and not by the name they are listed under
+				if ( source.StartsWith( "parts/WP_", StringComparison.OrdinalIgnoreCase ) ) AddModel( context, source + "_held", source + "_held", new ModelLoader( file, [source, SharedParts], null ) { Flags = ResourceFlags.DeveloperOnly } );
 				if ( source.StartsWith( "obj/", StringComparison.OrdinalIgnoreCase ) )
 				{
 					var fixture = source + ObjectCollisionLoader.Suffix;
 					AddModel( context, fixture, fixture, new ObjectCollisionLoader( file ) { Flags = ResourceFlags.DeveloperOnly } );
 					if ( _moving.Contains( source ) ) AddModel( context, source + MovingObjectLoader.Suffix, source + MovingObjectLoader.Suffix, new MovingObjectLoader( file, [source, SharedParts] ) { Flags = ResourceFlags.DeveloperOnly } );
+					else if ( !_emptyModels.Contains( file ) ) AddModel( context, source + MovingObjectLoader.JointedSuffix, source + MovingObjectLoader.JointedSuffix, new MovingObjectLoader( file, [source, SharedParts] ) { Flags = ResourceFlags.DeveloperOnly } );
 					if ( IsBreaking( source ) ) AddModel( context, source + BrokenLoader.Suffix, source + BrokenLoader.Suffix, new BrokenLoader( file, [source, SharedParts] ) { Flags = ResourceFlags.DeveloperOnly } );
 				}
 			}

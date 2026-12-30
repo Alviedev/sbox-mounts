@@ -47,10 +47,21 @@ static class ModelMeshes
 		}
 	}
 
+	/// <summary>Something without a size, as the engine reads the bones of a model that has nothing to draw differently.</summary>
+	public static void AddNothing( ModelBuilder builder ) => builder.AddMesh( Nothing() );
+
+	static Mesh Nothing()
+	{
+		var mesh = new Mesh( Material.Load( "materials/default.vmat" ) );
+		mesh.CreateVertexBuffer<ModelVertex>( 3, new ModelVertex[3] );
+		mesh.CreateIndexBuffer( 3, new int[] { 0, 1, 2 } );
+		return mesh;
+	}
+
 	// Characters carry every weapon they might use, in materials named after the part: #01#, or #6# for some hair
 
 	/// <summary>The number of the optional part a material belongs to, or -1.</summary>
-	static int PartOf( string material ) =>
+	internal static int PartOf( string material ) =>
 		material.StartsWith( '#' ) && material.IndexOf( '#', 1 ) is > 1 and < 4 and var end && int.TryParse( material.AsSpan( 1, end - 1 ), out var part ) && part is >= 0 and < 64 ? part : -1;
 
 	internal static bool IsHidden( string material, ulong parts ) =>

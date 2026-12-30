@@ -51,6 +51,9 @@ public partial class GameMount : BaseGameMount
 		_materials = null;
 	}
 
+	/// <summary>The files in a folder whose names start like this, in the order of their names.</summary>
+	internal string[] FilesLike( string folder, string pattern ) => [.. _fileSystem.FindFile( folder, pattern ).Select( x => $"{folder}/{System.IO.Path.GetFileName( x )}" ).Order( StringComparer.OrdinalIgnoreCase )];
+
 	internal bool HasFile( string path ) => _fileSystem.FileExists( path );
 	internal Stream OpenFile( string path ) => _fileSystem.OpenRead( path );
 	internal ArchiveData OpenArchive( string path ) => ArchiveData.Open( _fileSystem.OpenRead( path ) );

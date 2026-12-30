@@ -42,6 +42,7 @@ public sealed class MapLighting : Component, Component.ExecuteInEditor
 	const float FewestWalls = 0.05f;
 
 	[Property, Hide] public List<Capture> Captures { get; set; } = [];
+	[Property, Hide] public string Map { get; set; }
 	[Property, Hide] public AreaLight Area { get; set; }
 
 	/// <summary>For everything that does not have its own.</summary>
@@ -72,6 +73,18 @@ public sealed class MapLighting : Component, Component.ExecuteInEditor
 		wallLight = measuredWallLight = 0;
 	}
 
+	/// <summary>Whether another map gives the light now.</summary>
+	[Property, Hide] public bool IsWaiting { get; set; }
+
+	/// <summary>With several maps next to each other, sun, reflections and light are those of the one someone is in.</summary>
+	internal void TakeTurn( bool isMine )
+	{
+		if ( IsWaiting == !isMine ) return;
+		IsWaiting = !isMine;
+		foreach ( var other in GameObject.Parent.Children )
+			if ( other.Name is "sun" or "ambient" or "reflections" or "view" ) other.Enabled = isMine;
+	}
+
 	protected override void OnDisabled()
 	{
 		Scene?.RenderAttributes.Set( "DsrLit", 0f );
@@ -81,7 +94,7 @@ public sealed class MapLighting : Component, Component.ExecuteInEditor
 
 	protected override void OnUpdate()
 	{
-		if ( Captures.Count == 0 || Application.IsHeadless ) return;
+		if ( IsWaiting || Captures.Count == 0 || Application.IsHeadless ) return;
 		var ground = Scene.GetSystem<MapView>()?.Ground;
 		MoveOn( ground );
 		Adapt( ground );
@@ -198,6 +211,48 @@ public sealed class PartLighting : Component, Component.ExecuteInEditor
 			var lighting = piece.AddComponent<PartLighting>( false );
 			(lighting.Light, lighting.IsObject) = (Light, true);
 			lighting.Enabled = true;
+		}
+	}
+}
+
+/// <summary>Lights a character and all it wears by the place it stands on. It can be added to any.</summary>
+[Hide]
+public sealed class CharacterLighting : Component
+{
+	/// <summary>Armor in full shadow would be black, as metal has no color but that of what it reflects.</summary>
+	const float ShadowStrength = 0.75f;
+
+	const float Interval = 0.2f, FadeTime = 0.7f;
+
+	SurfaceLight current, from, wanted;
+	float blend = 1;
+	bool hasLight;
+	TimeUntil nextLook = Random.Shared.Float( 0, Interval );
+
+	protected override void OnUpdate()
+	{
+		if ( Application.IsHeadless ) return;
+		var looks = nextLook <= 0 || !hasLight;
+		if ( looks )
+		{
+			nextLook = Interval;
+			var ground = Scene.Trace.Ray( WorldPosition + Vector3.Up * 20, WorldPosition + Vector3.Down * 200 ).WithTag( "world" ).Run().GameObject?.GetComponent<MapGround>();
+			if ( ground is { IsLit: true } && !(hasLight && ground.Light.Equals( wanted )) )
+			{
+				(from, wanted, blend) = (current, ground.Light, hasLight ? 0 : 1);
+				hasLight = true;
+			}
+		}
+
+		if ( !hasLight || !looks && blend >= 1 ) return;
+		blend = MathF.Min( 1, blend + Time.Delta / FadeTime );
+		current = from.Towards( wanted, blend );
+
+		// What it wears and holds can change at any time
+		foreach ( var renderer in GetComponentsInChildren<ModelRenderer>() )
+		{
+			current.Apply( renderer.Attributes );
+			renderer.Attributes.Set( "DsrShadowStrength", ShadowStrength );
 		}
 	}
 }

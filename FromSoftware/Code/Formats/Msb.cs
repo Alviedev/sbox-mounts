@@ -40,8 +40,11 @@ static class Msb
 	/// <summary>Something people can do with a part, and its row in the table of actions, or -1 for that with the number of the object.</summary>
 	public readonly record struct Use( string Part, int Action );
 
+	/// <summary>Ground from which another map is seen, and the groups of that one.</summary>
+	public readonly record struct Link( string Part, int Area, int Block, DrawGroups Shown );
+
 	/// <summary>Everything that is read from a map.</summary>
-	public readonly record struct Contents( List<Part> Parts, List<Capture> Captures, List<Lamp> Lamps, List<Effect> Effects, List<Use> Uses );
+	public readonly record struct Contents( List<Part> Parts, List<Capture> Captures, List<Lamp> Lamps, List<Effect> Effects, List<Use> Uses, List<Link> Links );
 
 	const int LampEvent = 0, EffectEvent = 2, UseEvent = 7, CaptureEvent = 11;
 
@@ -74,7 +77,7 @@ static class Msb
 		}
 
 		return new( parts, ReadCaptures( data, events, points ), [.. ReadPlaced( data, events, points, LampEvent ).Select( x => new Lamp( x.Number, x.Position ) )],
-			[.. ReadPlaced( data, events, points, EffectEvent ).Select( x => new Effect( x.Number, x.Position ) )], ReadUses( data, events, places ) );
+			[.. ReadPlaced( data, events, points, EffectEvent ).Select( x => new Effect( x.Number, x.Position ) )], ReadUses( data, events, places ), ReadLinks( data, places ) );
 	}
 
 	/// <summary>Events of one type that start with a number, and where they are.</summary>
@@ -103,6 +106,22 @@ static class Msb
 		}
 
 		return uses;
+	}
+
+	/// <summary>What connects two maps names its ground by the place that has among all collision.</summary>
+	static List<Link> ReadLinks( ArchiveData data, long[] places )
+	{
+		var grounds = places.Where( x => data.Int32( x + 0x04 ) == (int)PartType.Collision ).ToArray();
+		var links = new List<Link>();
+		foreach ( var entry in places )
+		{
+			if ( data.Int32( entry + 0x04 ) != (int)PartType.Connection ) continue;
+			var own = entry + data.UInt32( entry + 0x5C );
+			var ground = data.Int32( own );
+			if ( (uint)ground < (uint)grounds.Length ) links.Add( new Link( data.String( grounds[ground] + data.UInt32( grounds[ground] ), data.Length ), data.Byte( own + 0x04 ), data.Byte( own + 0x05 ), DrawGroups.Read( data, entry + 0x48 ) ) );
+		}
+
+		return links;
 	}
 
 	static List<Capture> ReadCaptures( ArchiveData data, long[] events, long[] points )

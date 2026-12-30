@@ -23,6 +23,13 @@ sealed record HavokSkeleton( string[] Names, int[] Parents, (Numerics.Vector3 Po
 		return new( [.. order.Select( x => Names[x] )], [.. order.Select( x => Parents[x] < 0 ? -1 : places[Parents[x]] )], [.. order.Select( x => Pose[x] )] ) { Numbers = [.. order.Select( NumberOf )] };
 	}
 
+	/// <summary>The bones of a model, for those that have no skeleton of their own.</summary>
+	public static HavokSkeleton Of( Flver model )
+	{
+		var bind = model.Bones.Select( x => Numerics.Matrix4x4.Decompose( x.World, out _, out var rotation, out var position ) ? new Transform( Space.Position( position ), Space.Rotation( rotation ) ) : Transform.Zero ).ToArray();
+		return new( [.. model.Bones.Select( x => x.Name )], [.. model.Bones.Select( ( x, i ) => x.Parent < i ? x.Parent : -1 )], new (Numerics.Vector3, Numerics.Quaternion)[bind.Length] ) { Bind = bind };
+	}
+
 	public static HavokSkeleton Read( byte[] bytes )
 	{
 		using var file = new HavokFile( bytes );

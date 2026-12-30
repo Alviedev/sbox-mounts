@@ -91,9 +91,13 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 	DrawParam settings;
 	int block;
 	ILookup<string, int> uses;
+	ILookup<string, Msb.Link> links;
 	Dictionary<int, int> scriptedDoors;
 
 	public override string Title => Maps[map];
+
+	/// <summary>The name of a map from its two numbers. Darkroot Garden has a second version, which is the one in use.</summary>
+	static string NameOf( int area, int number ) => $"m{area:00}_{number:00}_00_{((area, number) == (12, 0) ? 1 : 0):00}";
 
 	public static string FileOf( string map ) => $"map/MapStudio/{map}.msb";
 
@@ -107,6 +111,7 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		block = FindBlock( contents.Parts ) ?? int.Parse( map.AsSpan( 4, 2 ) );
 		settings = ReadSettings();
 		uses = contents.Uses.ToLookup( x => x.Part, x => x.Action );
+		links = contents.Links.ToLookup( x => x.Part );
 		scriptedDoors = ReadScriptedDoors();
 
 		var placed = new Dictionary<(string, Numerics.Vector3), MapPiece>();
@@ -228,7 +233,7 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		}
 
 		var piece = go.AddComponent<MapPiece>();
-		(piece.Groups, piece.Place) = (part.Drawn.ToString(), go.WorldPosition);
+		(piece.Map, piece.Groups, piece.Place) = (map, part.Drawn.ToString(), go.WorldPosition);
 		return piece;
 	}
 
@@ -294,13 +299,17 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		if ( IsListed( MendedGround, part.Model ) && Host.LoadModel( smooth ) is { IsError: false } rest ) AddCollider( go, rest );
 
 		var ground = go.AddComponent<MapGround>();
-		(ground.Shown, ground.Capture) = (part.Shown.ToString(), part.Capture);
-		if ( settings is not null && !IsUnset( part.Light ) ) ground.Area = settings.Area( part.Light, block );
+		(ground.Map, ground.Shown, ground.Capture) = (map, part.Shown.ToString(), part.Capture);
+		ground.Neighbours = [.. links[part.Name].Select( x => $"{NameOf( x.Area, x.Block )} {x.Shown}" )];
+		if ( settings is null ) return;
+		var isUnset = IsUnset( part.Light );
+		if ( !isUnset ) ground.Area = settings.Area( part.Light, block );
+		(ground.Light, ground.IsLit) = (settings.OnCharacters( isUnset ? PartLight.Usual( block ) : part.Light, block ), true);
 	}
 
 	/// <summary>
-	/// Some ground lists no sky, as at the borders of a map, where the game draws that of the next one. Only one map is here, so
-	/// its usual sky is seen from there as well. Not what only stands behind some windows, as in the Depths: it would cut through rooms.
+	/// Some ground lists no sky, as at the borders of a map, where the game draws that of the next one. While that one is not
+	/// here, the usual sky is seen from there as well. Not what only stands behind some windows, as in the Depths: it would cut through rooms.
 	/// </summary>
 	static void AddMissingSky( GameObject world )
 	{
@@ -314,7 +323,7 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		{
 			var sky = skies[int.Parse( index )];
 			if ( !SurroundsGround( sky, world ) ) continue;
-			sky.Groups = (DrawGroups.Parse( sky.Groups ) | missing).ToString();
+			sky.Alone = missing.ToString();
 		}
 	}
 
@@ -414,7 +423,7 @@ class MapLoader( string map ) : SceneLoader<GameMount>
 		(tones.Mode, tones.AutoExposureEnabled) = (Tonemapping.TonemappingMode.Linear, false);
 
 		var lighting = new GameObject( true, "lighting" ) { Parent = root, WorldPosition = center }.AddComponent<MapLighting>();
-		(lighting.Area, lighting.Surface) = (area.Value, surface.Value);
+		(lighting.Map, lighting.Area, lighting.Surface) = (map, area.Value, surface.Value);
 		foreach ( var (index, capture) in captures.Index() )
 		{
 			string textures = $"map/{map[..3]}", place = $"{map[..6]}_{capture.Number:0000}";

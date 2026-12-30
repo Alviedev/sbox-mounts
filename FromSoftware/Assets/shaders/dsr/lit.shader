@@ -23,6 +23,7 @@ public struct DsrLit : ISurface
 	[Feature, AlphaTest] bool AlphaTest;
 	[Feature, Blend( BlendMode.Alpha )] bool Translucent;
 	[Feature, Blend( BlendMode.Additive )] bool AdditiveBlend;
+	[Feature, Blend( BlendMode.Multiply )] bool Subtract;                  // stains, which take light away from what they are on
 	[Feature, TwoSided] bool RenderBackfaces;
 	[Feature] bool Water;
 	[Feature] bool Snow;
@@ -39,7 +40,9 @@ public struct DsrLit : ISurface
 	float SpecularColors;                                                  // whether the material map holds what is reflected and, in alpha, roughness
 	float2 Edge = 0;                                                      // mist and shafts of light: the least cosine they are seen at, one over how far until they are full
 	float Layers = 1;
+	float Face;                                                            // whether it is one, whose bumps and skin color are laid out differently from its picture
 	float FullBright;
+	float Part = -1;                                                       // the number of the optional part it is of
 	float VertexColors = 1;                                               // 0 for meshes that are not the game's: without colors they would be black
 	float3 DiffuseTint = 1;
 	float3 MetalTint = 1;
@@ -81,6 +84,8 @@ public struct DsrLit : ISurface
 
 	[Attribute( "DsrWallLight" )] float WallLight = 0;                 // the baked light of the walls and ground in view, on average
 
+	[Attribute( "DsrHiddenParts" )] float4 HiddenParts = 0;            // a bit for each optional part, 16 in every number
+
 	// For each object, from SurfaceLight
 	[Attribute( "DsrShadowStrength" )] float ShadowStrength = 1;
 	[Attribute( "DsrUnbaked" )] float Unbaked = 1;                     // how much brighter objects are that have no baked light
@@ -102,6 +107,15 @@ public struct DsrLit : ISurface
 	// By eye: how strong baked light is, and how much of the sun's shadow is left where it is dark already
 	static const float BakedStrength = 1.7;
 	static const float ShadowOnDark = 0.35;
+
+	// By eye: how bright metal is at least, next to what is not. It only mirrors what is around, which would leave it black where that is dark
+	static const float LeastMirrored = 0.6;
+
+	// Without the cube maps of a map there may be nothing at all to mirror, so there it keeps some of its own color
+	static const float MostMetal = 0.7;
+
+	/// How much light a stain takes away.
+	static const float StainStrength = 3;
 
 	// What white is in a texture of reflectance. Most stone there is about a sixth of white, which makes it the usual 4 percent
 	static const float StrongestReflectance = 0.25;
@@ -163,7 +177,7 @@ public struct DsrLit : ISurface
 		// The rougher, the blurrier. The two cube maps are the fourth and the sixth of eight levels
 		float level = smoothstep( 0.2, 0.8, o.Roughness );
 		float3 diffuse = FromAround( up );
-		float3 reflection = Reflected( direction, level );
+		float3 reflection = max( Reflected( direction, level ) * EnvSpecular, ( diffuse * EnvDiffuse + lerp( GroundAmbient, SkyAmbient, o.Normal.z * 0.5 + 0.5 ) ) * LeastMirrored * o.Metalness );
 
 		// Reflections of what is below the surface
 		float horizon = smoothstep( -0.5, 0.2, dot( mirrored, i.Normal ) );
@@ -175,7 +189,7 @@ public struct DsrLit : ISurface
 		float edge = min( 1, dot( specular, 0.33 ) * 50 );
 
 		return diffuse * EnvDiffuse * o.Albedo * ( 1 - o.Metalness )
-			+ reflection * EnvSpecular * horizon * ( specular * brdf.x + edge * brdf.y );
+			+ reflection * horizon * ( specular * brdf.x + edge * brdf.y );
 	}
 
 	/// How far away what is behind this pixel is, along its view ray. The engine's ScenePosition takes the depth buffer
@@ -261,6 +275,13 @@ public struct DsrLit : ISurface
 		return normalize( float3( bumps - rise, 1 ) );
 	}
 
+	/// What is hidden shrinks to a point, for shadows too.
+	public void Vertex( inout WorldVertexInput v, inout Varyings values )
+	{
+		int part = (int)Part;
+		if ( part >= 0 && ( (uint)HiddenParts[part / 16] >> ( part % 16 ) & 1 ) != 0 ) v.Position = v.ObjectOrigin;
+	}
+
 	public void Evaluate( SurfaceInput<Varyings> i, inout SurfaceOutput o )
 	{
 		if ( Water )
@@ -281,8 +302,11 @@ public struct DsrLit : ISurface
 
 		i.Uv += Drift * i.Time;
 		float4 vertex = VertexColors > 0 ? i.Varyings.Color : 1;
+		float2 spread = i.Uv;
+		if ( Face > 0 ) i.Uv = i.Uv2;
 		float4 color = i.Sample( Color, i.Uv );
-		float3 normal = UnpackNormal( i.Sample( Normal, i.Uv ).rg );
+		float3 normal = UnpackNormal( i.Sample( Normal, spread ).rg );
+		if ( Face > 0 ) color.rgb = saturate( color.rgb * i.Sample( Color2, spread ).rgb * 2 );
 		float4 material = i.Sample( Material, i.Uv );
 
 		if ( Layers > 1 )
@@ -320,14 +344,14 @@ public struct DsrLit : ISurface
 
 		o.Normal = i.ToWorld( normalize( normal ) );
 		o.Roughness = clamp( material.r, 0.08, 1 );
-		o.Metalness = material.g;
-		o.Opacity = Translucent || AdditiveBlend ? color.a * vertex.a : 1;
+		o.Metalness = MapLit == 0 ? min( material.g, MostMetal ) : material.g;
+		o.Opacity = Translucent || AdditiveBlend || Subtract ? color.a * vertex.a : 1;
 		// A hard cut: leaves are thin enough that partly covered pixels would show through as specks
 		if ( AlphaTest ) o.Coverage = color.a < 0.5 ? 0 : 1;
 		o.Additive = AdditiveBlend;
 		if ( Edge.y != 0 ) o.Opacity *= saturate( ( abs( dot( o.Normal, i.View ) ) - Edge.x ) * Edge.y );
 		o.Unlit = FullBright > 0;
-		o.Fog = FullBright == 0;
+		o.Fog = FullBright == 0 && !Subtract;
 		if ( MapLit == 0 ) return;
 
 		// The engine only adds up the other lights, through Light
@@ -469,6 +493,13 @@ public struct DsrLit : ISurface
 
 	public float4 Composite( float4 shaded, SurfaceOutput o, SurfaceInput<Varyings> i )
 	{
+		if ( Subtract )
+		{
+			// The game subtracts from a picture of common brightness. This takes the same share of any, by eye
+			if ( Meter > 0 ) return 1;
+			return float4( SrgbGammaToLinear( saturate( 1 - pow( max( o.Albedo, 0 ), 1 / 2.2 ) * o.Opacity * StainStrength ) ), 1 );
+		}
+
 		if ( MapLit == 0 ) return shaded;
 		float3 color = AdditiveBlend ? shaded.rgb : Air( shaded.rgb, i );
 

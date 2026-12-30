@@ -105,6 +105,7 @@ sealed class Names
 
 	static readonly Dictionary<string, string> characters = new( new Dictionary<string, string>
 	{
+		["c0000"] = "Human",
 		["c1200"] = "Undead Rat",
 		["c1201"] = "Small Undead Rat",
 		["c1202"] = "Giant Undead Rat",

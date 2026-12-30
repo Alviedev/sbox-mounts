@@ -14,7 +14,9 @@ class CollisionLoader( string dataFile, Bnd3.Entry entry ) : ResourceLoader<Game
 		foreach ( var name in names ) builder.AddSurface( Surface.FindByName( name ) );
 		builder.AddCollisionMesh( vertices, indices, [.. kinds.Select( x => (byte)names.IndexOf( SurfaceOf( x ) ) )] );
 		builder.AddTraceMesh( vertices, indices );
-		return builder.Create();
+		var model = builder.Create();
+		GroundMap.Keep( model, new GroundMap( [.. vertices], [.. indices], [.. kinds] ) );
+		return model;
 	}
 
 	/// <summary>The engine's surface for a number of the game's table of ground materials.</summary>

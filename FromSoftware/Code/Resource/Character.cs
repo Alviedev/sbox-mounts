@@ -4,7 +4,7 @@ namespace FromSoftware;
 
 /// <summary>
 /// A character with its skeleton, all of its animations under their own names, and joints to fall over with.
-/// <paramref name="parts"/> has a bit for each optional part it shows.
+/// <paramref name="parts"/> has a bit for each optional part it has. Whoever shows it can hide them, see <see cref="MaterialLibrary"/>.
 /// </summary>
 class CharacterLoader( string character, ulong parts ) : ResourceLoader<GameMount>
 {
@@ -44,6 +44,26 @@ class CharacterLoader( string character, ulong parts ) : ResourceLoader<GameMoun
 		}
 	}
 
+	/// <summary>People have so many animations that the game keeps them in files of their own: c0000_a00_lo, c0000_a2x.</summary>
+	void AddMoreClips( ModelBuilder builder, HavokSkeleton skeleton, Dictionary<string, Bnd3.Entry> known )
+	{
+		var taken = new HashSet<string>( known.Keys, StringComparer.OrdinalIgnoreCase );
+		foreach ( var file in Host.FilesLike( "chr", $"{character}_*.anibnd.dcx" ) )
+		{
+			try
+			{
+				using var archive = Host.OpenArchive( file );
+				var clips = CharacterRig.ReadClips( archive );
+				foreach ( var name in clips.Keys.Where( x => !taken.Add( x ) ).ToArray() ) clips.Remove( name );
+				CharacterRig.AddClips( builder, skeleton, archive, clips, x => x < FirstAction, file );
+			}
+			catch ( Exception e )
+			{
+				Log.Warning( $"No animations of {file}: {e.Message}" );
+			}
+		}
+	}
+
 	string[] TextureFolders => [$"chr/{character}"];
 
 	Model Build( Flver model, HavokSkeleton skeleton, ArchiveData archive, Dictionary<string, Bnd3.Entry> files )
@@ -54,9 +74,11 @@ class CharacterLoader( string character, ulong parts ) : ResourceLoader<GameMoun
 		var meshes = model.Meshes.Select( x => x.Vertices.Select( y => ModelMeshes.Convert( y, bones ) ).ToArray() ).ToArray();
 		CharacterRig.AddBones( builder, skeleton, model, bones );
 		ModelMeshes.Add( builder, model, new MaterialLibrary( Host, Path, TextureFolders ), meshes, parts );
+		if ( model.Meshes.Count == 0 ) ModelMeshes.AddNothing( builder );
 		Ragdoll.Add( builder, skeleton, meshes.Where( ( _, i ) => !ModelMeshes.IsHidden( model.Materials[model.Meshes[i].Material].Name, parts ) ) );
 
 		CharacterRig.AddClips( builder, skeleton, archive, files, x => x < FirstAction, character );
+		AddMoreClips( builder, skeleton, files );
 		return builder.Create().KeepMaterials();
 	}
 }
